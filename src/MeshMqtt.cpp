@@ -2,12 +2,18 @@
 
 #include <ArduinoJson.h>
 #include <BaseCore.h>
+#ifndef BRMESH_LINUX
 #include <WiFi.h>
+#endif
 #include <mqtt_client.h>
 
+#include <atomic>
 #include <deque>
 #include <map>
 #include <mutex>
+#ifdef BRMESH_LINUX
+#include <optional>
+#endif
 
 #include "MeshHub.h"
 
@@ -24,9 +30,17 @@ const char* g_fw = "";
 String g_node;   // brmesh_<mac>
 String g_base;   // brmesh/<node>
 esp_mqtt_client_handle_t g_client = nullptr;
-volatile bool g_connected = false;
-volatile bool g_justConnected = false;
+std::atomic_bool g_connected = false;
+std::atomic_bool g_justConnected = false;
 bool g_restart = false;
+#ifdef BRMESH_LINUX
+// A failed initial connect can leave no libmosquitto worker. An existing
+// worker gets time to reconnect itself before we replace a stalled client.
+constexpr uint32_t START_RETRY_MS = 2000;
+constexpr uint32_t STALLED_CLIENT_MS = 45000;
+std::optional<uint32_t> g_lastStart;
+std::optional<uint32_t> g_offlineSince;
+#endif
 
 std::mutex g_inboxLock;
 std::deque<Inbound> g_inbox;
@@ -84,9 +98,14 @@ void addDevice(JsonDocument& doc, const MeshHub::Light* l) {
     dev["identifiers"].add(g_node);
     dev["name"] = BaseCore::hostname();
     dev["manufacturer"] = "BRMesh";
+#ifdef BRMESH_LINUX
+    dev["model"] = "BRMesh Hub (Linux)";
+    dev["configuration_url"] = BaseCore::configurationUrl();
+#else
     dev["model"] = "BRMesh Hub (" CONFIG_IDF_TARGET ")";
-    dev["sw_version"] = g_fw;
     dev["configuration_url"] = "http://" + WiFi.localIP().toString() + "/";
+#endif
+    dev["sw_version"] = g_fw;
   }
 }
 
@@ -162,6 +181,9 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
       break;
     case MQTT_EVENT_DISCONNECTED:
       g_connected = false;
+#ifdef BRMESH_LINUX
+      g_justConnected = false;
+#endif
       break;
     case MQTT_EVENT_DATA:
       // Commands are small; ignore anything split over several events.
@@ -207,7 +229,16 @@ void start() {
     return;
   }
   esp_mqtt_client_register_event(g_client, MQTT_EVENT_ANY, onEvent, nullptr);
+#ifdef BRMESH_LINUX
+  const int rc = esp_mqtt_client_start(g_client);
+  if (rc != 0) {
+    MeshHub::log("MQTT: start failed (%d); retrying automatically", rc);
+    stop();
+    return;
+  }
+#else
   esp_mqtt_client_start(g_client);
+#endif
   MeshHub::log("MQTT: connecting to %s", uri.c_str());
 }
 
@@ -253,11 +284,15 @@ void handleInbound(const Inbound& m) {
 
 void begin(const char* fwVersion) {
   g_fw = fwVersion;
+#ifdef BRMESH_LINUX
+  g_node = "brmesh_" + BaseCore::nodeSuffix();
+#else
   uint64_t mac = ESP.getEfuseMac();
   char id[20];
   snprintf(id, sizeof(id), "brmesh_%02x%02x%02x", (uint8_t)(mac >> 24), (uint8_t)(mac >> 32),
            (uint8_t)(mac >> 40));
   g_node = id;
+#endif
   g_base = "brmesh/" + g_node;
 
   MeshHub::Listener l;
@@ -282,8 +317,31 @@ void loop() {
   if (g_restart || (!wanted && g_client)) {
     g_restart = false;
     stop();
+#ifdef BRMESH_LINUX
+    g_lastStart.reset();
+    g_offlineSince.reset();
+#endif
   }
+#ifdef BRMESH_LINUX
+  if (wanted) {
+    const uint32_t now = millis();
+    if (g_connected || !g_client) {
+      g_offlineSince.reset();
+    } else if (!g_offlineSince) {
+      g_offlineSince = now;
+    } else if (now - *g_offlineSince >= STALLED_CLIENT_MS) {
+      MeshHub::log("MQTT: still offline; restarting broker connection");
+      stop();
+      g_offlineSince.reset();
+    }
+    if (!g_client && (!g_lastStart || now - *g_lastStart >= START_RETRY_MS)) {
+      g_lastStart = now;
+      start();
+    }
+  }
+#else
   if (wanted && !g_client) start();
+#endif
 
   if (g_justConnected) {
     g_justConnected = false;

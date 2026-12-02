@@ -201,7 +201,11 @@ void handleInfo() {
   doc["name"] = "BRMesh Hub";
   doc["version"] = g_version;
   doc["api"] = 1;
+  #ifdef BRMESH_LINUX
+  doc["chip"] = "Linux";
+#else
   doc["chip"] = CONFIG_IDF_TARGET;
+#endif
   doc["hostname"] = BaseCore::hostname();
   doc["uptime_s"] = millis() / 1000;
   doc["lights"] = MeshHub::lights().size();

@@ -370,8 +370,7 @@ void begin(const Config& cfg) {
   g_cfg = cfg;
   g_builder.setSequence((uint8_t)(esp_random() % 254 + 1));
   loadAll();
-  log("%u light(s) loaded, mesh key %s", (unsigned)g_lights.size(),
-      toHex(g_set.meshKey, 4).c_str());
+  log("%u light(s) loaded", (unsigned)g_lights.size());
 }
 
 void loop() {

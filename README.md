@@ -13,6 +13,18 @@ Assistant over MQTT, or through a REST API. You don't need ESPHome or the phone 
   <img src="images/home.png" alt="BRMesh Hub home page: the light list and Add Lights card" width="720">
 </p>
 
+## Raspberry Pi Zero W Linux port
+
+This fork of [BRMesh Hub](https://github.com/logichousepcb/brmesh-hub) adds
+a Linux target for the **original Raspberry Pi Zero W**.
+Physical testing was limited to **BLFL-LFCA LED floodlights** using the
+Pi's built-in Bluetooth adapter. Other lights, Bluetooth adapters, and Pi
+models are unverified. The Linux target reuses the upstream hub UI,
+FastCon implementation, REST API, and Home Assistant MQTT integration;
+the original ESP32 PlatformIO targets remain in the repository.
+
+See [Linux build, setup, and testing](linux/README.md).
+
 ## Features
 
 - **Finds new lights.** **Scan for lights** broadcasts the Fastcon scan command. Lights in pairing
@@ -243,7 +255,7 @@ c++ -std=c++17 -I src tools/fastcon_selftest.cpp src/Fastcon.cpp -o fastcon_self
 
 ## Known limitations
 
-- **Hardware testing:** discovery and binding have been tested with RGBW lights on an ESP32-C6.
+- **Upstream ESP32 hardware testing:** discovery and binding have been tested with RGBW lights on an ESP32-C6.
   Other light types and the C3 build haven't been tested on hardware yet.
 - **Colour temperature** uses the warm/cold bytes captured from the app's group commands. For single
   CCT lights that is a best guess.

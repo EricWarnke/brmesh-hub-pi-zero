@@ -1,0 +1,25 @@
+[Unit]
+Description=BRMesh Hub for Linux
+After=bluetooth.service network-online.target
+Wants=bluetooth.service network-online.target
+
+[Service]
+Type=simple
+User=brmesh-hub
+Group=brmesh-hub
+ExecStart=/usr/local/bin/brmesh-hub-linux
+StateDirectory=brmesh-hub
+StateDirectoryMode=0700
+UMask=0077
+Restart=on-failure
+RestartSec=5
+ProtectSystem=strict
+ProtectHome=true
+PrivateTmp=true
+NoNewPrivileges=true
+CapabilityBoundingSet=CAP_NET_RAW CAP_NET_ADMIN
+AmbientCapabilities=CAP_NET_RAW CAP_NET_ADMIN
+RestrictAddressFamilies=AF_UNIX AF_INET AF_INET6 AF_BLUETOOTH
+
+[Install]
+WantedBy=multi-user.target
