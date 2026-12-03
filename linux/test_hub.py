@@ -71,7 +71,7 @@ with tempfile.TemporaryDirectory() as state:
     with running(state):
         title= request("/")[1]
         assert "BRMesh Hub" in title and "scanLights" in title and "Firmware Update" not in title
-        assert "lt-group-assign" in title and "Assign group" in title
+        assert "lt-group-assign" in title and "Assign group" in title and '<select class="lt-group-number">' in title
         assert 'id="hubTheme"' in title and 'brmesh-hub-theme-v1' in title
         assert all(f'<option value="{mode}"' in title for mode in ("light", "dim", "dark", "system"))
         assert request("/api/mesh", headers={"Host": "nonlocal.example"})[0] == 403
@@ -106,9 +106,11 @@ with tempfile.TemporaryDirectory() as state:
             assert send_json(effect_url, "POST", spec)[0] == 400
         assert send_json(url + "/group", "PUT", {"group": 193})[0] == 400
         assert send_json("/api/v1/lights/7/group", "PUT", {"group": 42})[0] == 404
+        assert info()["lights"][0]["native_group_sent"] is None
         before = info()["radio"]["tx"]
         assert send_json(url + "/group", "PUT", {"group": 42}) == (202, {"queued": True, "group": 42})
         wait_for(lambda: info()["radio"]["tx"] == before + 1)
+        assert info()["lights"][0]["native_group_sent"] == 42
         assert send_json(effect_url, "POST", fade) == (202, {"queued": True, "group": 42})
         wait_for(lambda: info()["radio"]["tx"] == before + 3)
         assert send_json(effect_url, "POST", {"mode": "flash", "steps": [2, 0]})[0] == 202
@@ -123,6 +125,7 @@ with tempfile.TemporaryDirectory() as state:
         result = info()
         assert result["meshKey"] == key and result["lights"][0]["name"] == "Deck"
         assert result["lights"][0]["on"] and result["lights"][0]["bri"] == 70
+        assert result["lights"][0]["native_group_sent"] == 42
         assert result["radio"]["tx"] == 0, "Must not turn on lights after a restart"
         assert request("/api/v1/lights/missing")[0] == 404
 print("Passed upstream page and HTTP routes, Scan → Add → Control, private storage and restart.")

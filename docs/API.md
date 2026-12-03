@@ -313,14 +313,16 @@ data:
 Use separate group IDs for each tree and stagger the start messages from
 a Home Assistant script.
 
-The hub's **Lights → Edit → Assign group** control submits the same REST
-request. Every discovered light also gets an **Assign native group** field on its
+The hub's **Lights → Edit → Assign group** dropdown submits the same REST
+request. Every discovered light also gets an **Assign native group** dropdown on its
 Home Assistant device page. Enter the same group number for the lights
 that should act together, or enter 0 for a light you want to remove from
 its native group. This does the same device-side write as the REST endpoint.
-The field shows the requested value, not a verified readback, and it is
-not a second membership list. Standard Home Assistant light-group helpers
-do not change a light's native group. Simple scripts can also publish a
+Both interfaces show the last assignment the hub transmitted, not verified
+readback. The hub remembers that value without replaying it after restart.
+Entries assigned before this version, or changed outside the hub, cannot
+be read back by the UI. Re-select the known group once to register it.
+Standard Home Assistant light-group helpers do not change a light's native group. Simple scripts can also publish a
 whole group number to `brmesh/<node>/light/<exact-light-id>/group/set`.
 
 Do not retain commands; the hub ignores retained messages replayed on

@@ -91,6 +91,8 @@ void lightJson(JsonObject o, const MeshHub::Light& l) {
   if (heard < 0) o["last_heard_s"] = nullptr;
   else o["last_heard_s"] = heard;
   o["bind_pending"] = l.bindPending;
+  if (l.nativeGroup >= 0) o["native_group_sent"] = l.nativeGroup;
+  else o["native_group_sent"] = nullptr;
   o["mqtt_topic"] = MeshMqtt::lightTopic(l);
 }
 

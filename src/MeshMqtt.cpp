@@ -162,6 +162,14 @@ String groupAssignmentTopic(const String& uid) {
   return g_base + "/light/" + uid + "/group/set";
 }
 
+String groupStateTopic(const String& uid) {
+  return g_base + "/light/" + uid + "/group/state";
+}
+
+void publishGroupState(const MeshHub::Light& l) {
+  publish(groupStateTopic(l.uid), l.nativeGroup < 0 ? String("") : String(l.nativeGroup), true);
+}
+
 void publishGroupAssignmentConfig(const MeshHub::Light& l) {
   JsonDocument doc;
   doc["name"] = "Assign native group";
@@ -170,18 +178,19 @@ void publishGroupAssignmentConfig(const MeshHub::Light& l) {
   doc["availability_topic"] = g_base + "/status";
   doc["entity_category"] = "config";
   doc["icon"] = "mdi:group";
-  doc["mode"] = "box";
-  doc["min"] = 0;
-  doc["max"] = fastcon::kMaxUserGroup;
-  doc["step"] = 1;
   doc["retain"] = false;
-  // The device stores group membership, and there is no confirmed readback.
-  // No state topic: this entry requests a write; it is not a membership list.
-  doc["optimistic"] = true;
+  // Published only after the hub starts transmitting the assignment, not RF readback.
+  doc["state_topic"] = groupStateTopic(l.uid);
+  doc["optimistic"] = false;
+  JsonArray options = doc["options"].to<JsonArray>();
+  for (unsigned n = 0; n <= fastcon::kMaxUserGroup; ++n) options.add(String(n));
   addDevice(doc, &l);
   String out;
   serializeJson(doc, out);
-  publish(configTopic("number", l.uid + String("_native_group")), out, true);
+  // Clear discovery for the old textbox. This does not change any group.
+  publish(configTopic("number", l.uid + String("_native_group")), "", true);
+  publish(configTopic("select", l.uid + String("_native_group")), out, true);
+  publishGroupState(l);
 }
 
 void publishLight(const MeshHub::Light& l) {
@@ -366,10 +375,13 @@ void begin(const char* fwVersion) {
 
   MeshHub::Listener l;
   l.stateChanged = [](const MeshHub::Light& x) { publishState(x); };
+  l.groupChanged = [](const MeshHub::Light& x) { publishGroupState(x); };
   l.lightAdded = [](const MeshHub::Light& x) { publishLight(x); };
   l.lightRemoved = [](const String& uid) {
     publish(configTopic("light", uid), "", true);
     publish(configTopic("number", uid + "_native_group"), "", true);
+    publish(configTopic("select", uid + "_native_group"), "", true);
+    publish(groupStateTopic(uid), "", true);
     auto it = g_published.find(uid);
     if (it != g_published.end()) {
       publish(topicBase(it->second) + "/state", "", true);

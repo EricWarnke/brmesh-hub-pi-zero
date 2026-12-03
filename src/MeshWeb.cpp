@@ -97,6 +97,8 @@ void handleState() {
     o["mireds"] = l.mireds;
     o["heard"] = secondsAgo(l.lastHeard);
     o["pending"] = l.bindPending;
+    if (l.nativeGroup >= 0) o["native_group_sent"] = l.nativeGroup;
+    else o["native_group_sent"] = nullptr;
     o["topic"] = MeshMqtt::lightTopic(l);
   }
 

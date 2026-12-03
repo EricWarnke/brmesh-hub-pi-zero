@@ -36,6 +36,9 @@ struct __attribute__((packed)) StoredLight {
   uint16_t mireds;
 };
 
+// Keep this separate from StoredLight so older builds can still read the list.
+struct StoredGroup { char uid[17]; uint8_t group; };
+
 enum JobKind : uint8_t { JOB_SCAN, JOB_BIND, JOB_LIGHT, JOB_GROUP_ASSIGN, JOB_GROUP_ON,
                          JOB_GROUP_EFFECT, JOB_GROUP_OFF };
 constexpr size_t MAX_GROUP_QUEUE = 128;
@@ -167,6 +170,21 @@ void saveLights() {
   g_dirty = false;
 }
 
+void saveGroups() {
+  std::vector<StoredGroup> groups;
+  for (const auto& light : g_lights) {
+    if (light.nativeGroup < 0) continue;
+    StoredGroup g{};
+    memcpy(g.uid, light.uid, sizeof(g.uid));
+    g.group = static_cast<uint8_t>(light.nativeGroup);
+    groups.push_back(g);
+  }
+  g_prefs.begin(PREFS_NS, false);
+  if (groups.empty()) g_prefs.remove("groups");
+  else g_prefs.putBytes("groups", groups.data(), groups.size() * sizeof(StoredGroup));
+  g_prefs.end();
+}
+
 void markDirty() {
   g_dirty = true;
   g_dirtyAt = millis();
@@ -214,6 +232,18 @@ void loadAll() {
       l.b = s.b;
       l.mireds = s.mireds;
       g_lights.push_back(l);
+    }
+  }
+  const size_t groupBytes = g_prefs.getBytesLength("groups");
+  if (groupBytes && groupBytes <= MAX_LIGHTS * sizeof(StoredGroup) &&
+      groupBytes % sizeof(StoredGroup) == 0) {
+    std::vector<StoredGroup> groups(groupBytes / sizeof(StoredGroup));
+    if (g_prefs.getBytes("groups", groups.data(), groupBytes) == groupBytes) {
+      for (auto& g : groups) {
+        g.uid[sizeof(g.uid) - 1] = 0;
+        if (g.group <= fastcon::kMaxUserGroup)
+          if (auto* light = find(g.uid)) light->nativeGroup = g.group;
+      }
     }
   }
   g_prefs.end();
@@ -304,6 +334,15 @@ void processQueue() {
     }
   }
   const bool sent = f.len && MeshRadio::broadcast(f, duration);
+  if (sent && job.kind == JOB_GROUP_ASSIGN) {
+    if (auto* light = find(job.uid)) {
+      if (light->nativeGroup != job.group) {
+        light->nativeGroup = job.group;
+        saveGroups();
+      }
+      if (g_listener.groupChanged) g_listener.groupChanged(*light);
+    }
+  }
   if (!sent && job.kind >= JOB_GROUP_ASSIGN) {
     if (job.kind == JOB_GROUP_ON) discardGroupActions(job.group);
     log("Group %u command could not be sent", job.group);
@@ -605,8 +644,10 @@ void remove(const String& uid) {
   for (auto it = g_lights.begin(); it != g_lights.end(); ++it) {
     if (uid == it->uid) {
       log("Removed %s", it->name);
+      const bool knownGroup = it->nativeGroup >= 0;
       g_lights.erase(it);
       saveLights();
+      if (knownGroup) saveGroups();
       for (auto j = g_jobs.begin(); j != g_jobs.end();) j = (j->uid == uid) ? g_jobs.erase(j) : j + 1;
       if (g_listener.lightRemoved) g_listener.lightRemoved(uid);
       return;
@@ -684,7 +725,12 @@ String setMeshKey(const String& hex) {
   memcpy(g_set.meshKey, k, 4);
   g_prefs.begin(PREFS_NS, false);
   g_prefs.putString("key", h);
+  g_prefs.remove("groups");
   g_prefs.end();
+  for (auto& light : g_lights) {
+    light.nativeGroup = -1;
+    if (g_listener.groupChanged) g_listener.groupChanged(light);
+  }
   g_heard.clear();
   log("Mesh key set to %s", h.c_str());
   return "";

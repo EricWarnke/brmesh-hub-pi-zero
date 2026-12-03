@@ -166,6 +166,9 @@ function typeOptions(sel) {
 
 function lightSig(l) { return [l.name, l.addr, l.type, l.caps, l.hasDid, l.topic].join('|'); }
 
+const nativeGroupOptions = '<option value="" disabled>Choose a group</option><option value="0">No group (clear)</option>' +
+  Array.from({length: 192}, (_, i) => '<option value="' + (i + 1) + '">Group ' + (i + 1) + '</option>').join('');
+
 function lightHtml(l) {
   const c = l.caps;
   let h = '<div class="lt-head"><div class="lt-title"><b>' + esc(l.name) + '</b><div class="lt-meta"></div>' +
@@ -185,9 +188,9 @@ function lightHtml(l) {
     '<button type="submit" class="primary sm">Save</button>' +
     (l.hasDid ? '<button type="button" class="sm lt-bind">Bind again</button>' : '') +
     '<button type="button" class="sm danger lt-del">Remove</button></div>' +
-    '<div class="row"><label>Native group <input type="number" class="lt-group-number" min="0" max="192" step="1" placeholder="0–192"></label>' +
+    '<div class="row"><label>Native group <select class="lt-group-number">' + nativeGroupOptions + '</select></label>' +
     '<button type="button" class="sm lt-group-assign">Assign group</button></div>' +
-    '<p class="hint">Same group as Home Assistant. Enter 0 to clear. The light stores its group; the hub cannot confirm it.</p>' +
+    '<p class="hint">Same group as Home Assistant. Shown below is the last assignment sent, not a reading from the light.</p>' +
     '<p class="hint">' + (l.hasDid ? 'Device ID ' + esc(l.did) + '. Changing the address re-binds the light; if it doesn\'t take it, switch the light off and on.'
       : 'Added by address: the hub sends to address ' + l.addr + ' but can\'t re-bind it.') + '</p></form>';
   return h;
@@ -198,6 +201,10 @@ function updateLight(el, l) {
   const status = l.pending ? '<span class="warn">waiting for the light to confirm the bind</span>'
     : l.heard >= 0 ? (l.heard < 900 ? '<span class="okc">heard ' + ago(l.heard) + '</span>' : 'heard ' + ago(l.heard)) : 'not heard yet';
   meta.innerHTML = 'Address ' + l.addr + ' · ' + esc(l.typeName) + ' · ' + status;
+  const group = el.querySelector('.lt-group-number');
+  const lastSent = l.native_group_sent == null ? '' : String(l.native_group_sent);
+  if (group.dataset.lastSent !== lastSent && group.dataset.touched !== '1') group.value = lastSent;
+  group.dataset.lastSent = lastSent;
   if (isBusy(l.uid) || el.contains(document.activeElement) && document.activeElement.tagName !== 'BUTTON') return;
   el.querySelector('.lt-on').checked = l.on;
   const bri = el.querySelector('.lt-bri'); if (bri) bri.value = l.bri;
@@ -324,6 +331,7 @@ ltList.addEventListener('input', e => {
 ltList.addEventListener('change', e => {
   const el = e.target.closest('.lt'); if (!el) return;
   if (e.target.classList.contains('lt-on')) sendControl(el.dataset.uid, {on: e.target.checked ? 1 : 0});
+  else if (e.target.classList.contains('lt-group-number')) e.target.dataset.touched = '1';
 });
 ltList.addEventListener('click', async e => {
   const el = e.target.closest('.lt'); if (!el) return;
@@ -335,9 +343,9 @@ ltList.addEventListener('click', async e => {
   }
   else if (t.classList.contains('lt-bind')) meshPost('/api/mesh/bind', {uid}, $('ltMsg'));
   else if (t.classList.contains('lt-group-assign')) {
-    const input = el.querySelector('.lt-group-number'), group = input.valueAsNumber;
-    if (!Number.isInteger(group) || group < 0 || group > 192) {
-      return setMsg($('ltMsg'), 'Enter a whole group number from 0 to 192.', false);
+    const input = el.querySelector('.lt-group-number'), group = Number(input.value);
+    if (input.value === '' || !Number.isInteger(group) || group < 0 || group > 192) {
+      return setMsg($('ltMsg'), 'Choose a native group first.', false);
     }
     t.disabled = true;
     try {
@@ -348,6 +356,8 @@ ltList.addEventListener('click', async e => {
         const body = await res.json().catch(() => ({}));
         return setMsg($('ltMsg'), body.error || 'Could not queue the assignment.', false);
       }
+      delete input.dataset.touched;
+      delete input.dataset.lastSent;
       setMsg($('ltMsg'), 'Native group assignment queued for ' + name + '.', true);
       meshPoll();
     } catch (_) {

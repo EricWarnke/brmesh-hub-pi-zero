@@ -34,6 +34,8 @@ struct Light {
   uint8_t mode;       // ColorMode
   uint8_t r, g, b;
   uint16_t mireds;
+  // Last native group transmitted by the hub; -1 means unknown, not group 0.
+  int16_t nativeGroup = -1;
   // Runtime
   uint32_t lastHeard;   // millis() of the last heartbeat/announcement, 0 = never
   bool bindPending;     // bind sent, waiting for a heartbeat from the new address
@@ -137,6 +139,7 @@ size_t queueLength();
 // Notifications for the MQTT bridge.
 struct Listener {
   std::function<void(const Light&)> stateChanged;
+  std::function<void(const Light&)> groupChanged;
   std::function<void(const Light&)> lightAdded;       // also on rename / type change
   std::function<void(const String& uid)> lightRemoved;
   std::function<void()> settingsChanged;
