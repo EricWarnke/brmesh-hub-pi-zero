@@ -179,6 +179,11 @@ Commands use the Home Assistant JSON schema:
 {"state": "ON", "brightness": 180, "color": {"r": 255, "g": 120, "b": 0}}
 ```
 
+## Appearance
+Open **Settings → Appearance** and choose **Light**, **Dim**, **Dark**, or
+**System**. System follows the device's light/dark setting. The dashboard
+remembers the choice in the browser, without changing any hub settings.
+
 ## Native fades and flashes (experimental)
 
 Native FastCon groups can run fades or flashes on the bulbs themselves. See

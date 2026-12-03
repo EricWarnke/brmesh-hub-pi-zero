@@ -11,8 +11,9 @@ static const char BASE_PAGE_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>%TITLE%</title>
 <style>
-:root{--bg:#f3f5f8;--card:#fff;--fg:#1d2430;--muted:#667085;--line:#d9dee7;--accent:#1f6feb;--ok:#1a7f37;--bad:#cf222e;--warn:#9a6700}
-@media (prefers-color-scheme:dark){:root{--bg:#0f1419;--card:#181f27;--fg:#e6edf3;--muted:#8b98a5;--line:#2b3440;--accent:#4493f8;--ok:#3fb950;--bad:#f85149;--warn:#d29922}}
+:root{color-scheme:light;--bg:#f3f5f8;--card:#fff;--fg:#1d2430;--muted:#596579;--line:#c7d0dc;--accent:#175fc8;--accent-fg:#fff;--ok:#1a7033;--bad:#bd1826;--warn:#845700}
+:root[data-palette=dim]{color-scheme:dark;--bg:#2a313b;--card:#353e4a;--fg:#f0f3f7;--muted:#b6c3d2;--line:#667386;--accent:#98c0f7;--accent-fg:#102034;--ok:#87d2a0;--bad:#ffaaaa;--warn:#ffd078}
+:root[data-palette=dark]{color-scheme:dark;--bg:#0f1419;--card:#181f27;--fg:#e6edf3;--muted:#a7b5c3;--line:#586779;--accent:#77afff;--accent-fg:#0b1727;--ok:#6bd581;--bad:#ff9298;--warn:#edbb5a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
 header{background:var(--card);border-bottom:1px solid var(--line);padding:14px 16px}
@@ -30,7 +31,7 @@ label{display:block;font-size:13px;color:var(--muted);margin:10px 0 4px}
 input[type=text],input[type=password]{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);font:inherit}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center;margin-top:12px}
 button,.filebtn{font:inherit;padding:8px 14px;border-radius:7px;border:1px solid var(--line);background:var(--bg);color:var(--fg);cursor:pointer}
-button.primary{background:var(--accent);border-color:var(--accent);color:#fff}
+button.primary{background:var(--accent);border-color:var(--accent);color:var(--accent-fg)}
 button.danger{color:var(--bad);border-color:var(--bad)}
 button:disabled{opacity:.5;cursor:default}
 .nets{list-style:none;margin:10px 0 0;padding:0;border:1px solid var(--line);border-radius:7px;max-height:220px;overflow:auto}
@@ -50,6 +51,35 @@ nav.tabs a{padding:6px 12px;border-radius:7px;color:var(--muted);text-decoration
 nav.tabs a.on{background:var(--bg);color:var(--fg);font-weight:600}
 nav.tabs[hidden],section.card[hidden]{display:none}
 </style>
+<script>
+(() => {
+  const key = 'brmesh-hub-theme-v1';
+  const root = document.documentElement;
+  const systemDark = window.matchMedia('(prefers-color-scheme: dark)');
+  const valid = ['light', 'dim', 'dark', 'system'];
+  let saved;
+  try { saved = localStorage.getItem(key); } catch (_) {}
+  let mode = valid.includes(saved) ? saved : 'system';
+  const apply = () => {
+    root.dataset.palette = mode === 'system' ? (systemDark.matches ? 'dark' : 'light') : mode;
+  };
+  apply();
+  if (systemDark.addEventListener) systemDark.addEventListener('change', apply);
+  else if (systemDark.addListener) systemDark.addListener(apply);
+
+  document.addEventListener('DOMContentLoaded', () => {
+    const picker = document.getElementById('hubTheme');
+    if (!picker) return;
+    picker.value = mode;
+    picker.addEventListener('change', () => {
+      if (!valid.includes(picker.value)) return;
+      mode = picker.value;
+      apply();
+      try { localStorage.setItem(key, mode); } catch (_) {}
+    });
+  });
+})();
+</script>
 </head>
 <body>
 <header><div class="wrap">

@@ -79,6 +79,18 @@ details summary{cursor:pointer;font-size:14px;color:var(--muted);margin-top:14px
 </section>
 
 <section class="card" data-page="settings">
+  <h2>Appearance</h2>
+  <label for="hubTheme">Theme</label>
+  <select id="hubTheme" aria-describedby="hubThemeHelp" style="max-width:18rem">
+    <option value="light">Light</option>
+    <option value="dim">Dim</option>
+    <option value="dark">Dark</option>
+    <option value="system" selected>System</option>
+  </select>
+  <p class="hint" id="hubThemeHelp">System follows this device. Your choice is saved in this browser.</p>
+</section>
+
+<section class="card" data-page="settings">
   <h2>Mesh &amp; Home Assistant</h2>
   <form id="meshForm" class="grid2">
     <div><label for="meshKey">Mesh key (8 hex characters)</label><input type="text" id="meshKey" maxlength="8" autocomplete="off" spellcheck="false"></div>
