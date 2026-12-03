@@ -20,7 +20,7 @@ Requests without valid credentials get `401 Unauthorized`.
 
 ## Errors
 
-Errors return a 4xx status and a message:
+Errors return a status and a message:
 
 ```json
 {"error": "No light with id, name or address \"porch\"."}
@@ -33,6 +33,7 @@ Errors return a 4xx status and a message:
 | 404 | No such light, or an unsupported method on that path |
 | 405 | `GET /lights/all/state`: use `PUT` |
 | 409 | The address or name (MQTT topic) is already used, or the light is already added |
+| 503 | The hub cannot queue the group command right now |
 
 ## Endpoints
 
@@ -48,6 +49,8 @@ Errors return a 4xx status and a message:
 | PUT, POST | `/api/v1/lights/{light}/state` | Change a light's state |
 | PUT, POST | `/api/v1/lights/all/state` | Change every light's state |
 | POST | `/api/v1/lights/{light}/bind` | Send the bind again |
+| PUT | `/api/v1/lights/{id}/group` | Write a native group number to one light |
+| POST | `/api/v1/groups/{group}/effect` | Start a native fade/flash or turn that group off |
 | POST | `/api/v1/scan` | Scan for lights in pairing mode |
 | GET | `/api/v1/discovered` | Lights found by scans |
 | GET | `/api/v1/settings` | Mesh settings |
@@ -259,3 +262,62 @@ Invoke-RestMethod "$hub/lights/3/state" -Method Put -ContentType application/jso
   10 lights at once takes about 10 × 300 ms.
 - **Web page routes:** the web page uses separate form-encoded routes under `/api/mesh/*`. They
   may change between versions. Use `/api/v1` for integrations.
+
+
+## Native FastCon groups and effects (experimental)
+
+A native group is stored by the **lights**, not a Home Assistant light helper.
+A hub only sends the start command; the bulbs run the cycle themselves.
+There is no per-frame MQTT traffic and no new discovery entities. No group
+is written or effect started automatically, including after restart.
+
+1. Choose an unused group number from 1–192. To assign a spare light, send
+   `PUT /api/v1/lights/{id}/group` with `{"group":42}`. Use the exact stable
+   light ID from `GET /api/v1/lights`, not its name or address. This is an
+   explicit device-side write and may replace a previous group. Assigning
+   `0` clears the light's saved assignment; do not assume it restores an
+   unknown previous group. A light may miss the command.
+2. Send `POST /api/v1/groups/42/effect` with
+   `{"mode":"fade","speed":40,"steps":[2,3,4]}` for red → yellow → green.
+   Change `mode` to `flash` for hard cuts. `speed` is 1–100, higher is
+   faster, default 50; it isn't a duration in seconds. Send 1–9 colour steps.
+3. Send `{"mode":"off"}` to that group's same effect endpoint to **turn the
+   group off** (not restore its earlier static colours). The same endpoint
+   rejects group 0, out-of-range IDs, and malformed settings.
+
+Each step is an integer bit mask: blue = 1, red = 2, green = 4,
+warm white = 8, cold white = 16. Add the bits for combinations; 0 means off.
+This is the native palette, not an arbitrary RGB picker. The hub sends
+group-on at full brightness first, then the effect; a static colour
+command may end the effect. Start once and allow the bulbs to run.
+
+REST returns `202 {"queued":true,"group":42}`. Queued is not an RF
+acknowledgment: the hub does not confirm assignments, track the running
+effect, or synthesize new per-light state. Test one spare light before
+grouping any production lights. Built-in effects may vary by model.
+
+### Home Assistant via MQTT
+
+Once you've assigned the groups, use Home Assistant's MQTT publish action
+with the same JSON payload. Find the hub node in `GET /api/v1` under
+`mqtt.node`. Substitute that value below:
+
+```yaml
+action: mqtt.publish
+data:
+  topic: brmesh/brmesh_abcdef/group/42/effect/set
+  payload: '{"mode":"fade","speed":40,"steps":[2,3,4]}'
+  retain: false
+```
+
+Use separate group IDs for each tree and stagger the start messages from
+a Home Assistant script. MQTT starts and stops effects, but cannot assign
+membership. Do not retain commands; the hub ignores retained messages
+replayed on subscribe. No change to the Pi's loopback listener or the
+broker's permissions is required by this implementation. If a custom
+broker ACL is in use, the group command topic must already be permitted
+or be explicitly authorized by the operator.
+
+Protocol reference: [dennispg/esphome-fastcon v1.1.1 group/effect implementation](https://github.com/dennispg/esphome-fastcon/blob/v1.1.1/components/fastcon/fastcon_controller.cpp)
+(MIT). Host tests verify packet layout and queue behaviour, not physical
+bulb compatibility.

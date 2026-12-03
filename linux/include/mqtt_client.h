@@ -8,6 +8,7 @@ struct esp_mqtt_event_t {
   const char* topic=nullptr; int topic_len=0;
   const char* data=nullptr; int data_len=0;
   int total_data_len=0, current_data_offset=0;
+  bool retain=false;
 };
 using esp_mqtt_event_handle_t=esp_mqtt_event_t*;
 struct esp_mqtt_client_config_t {

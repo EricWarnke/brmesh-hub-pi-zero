@@ -102,6 +102,17 @@ String bind(Light& l);
 void remove(const String& uid);
 void control(Light& l, const Control& c);
 void allOnOff(bool on);
+
+struct GroupEffect {
+  bool flash = false;
+  uint8_t speed = 50;
+  uint8_t count = 0;
+  uint8_t steps[fastcon::kMaxEffectSteps] = {};
+};
+// Explicit queued RF commands only; no persistent hub or optimistic light-state edits.
+bool assignGroup(const Light& light, uint8_t group);
+bool startGroupEffect(uint8_t group, const GroupEffect& effect);
+bool stopGroupEffect(uint8_t group);
 uint8_t supportedCaps(const Light& l);
 
 // Discovery

@@ -88,6 +88,31 @@ with tempfile.TemporaryDirectory() as state:
                        {"Content-Type":"application/json"})[0] == 200
         wait_for(lambda: info()["radio"]["tx"] >= 3, timeout=8)
         assert info()["lights"][0]["on"] and info()["lights"][0]["bri"] == 70
+        def send_json(path, method, data):
+            code, payload = request(path, method, json.dumps(data), {"Content-Type": "application/json"})
+            return code, json.loads(payload)
+
+        effect_url = "/api/v1/groups/42/effect"
+        fade = {"mode": "fade", "speed": 40, "steps": [2, 3, 4, 0]}
+        for group in ("0", "-1", "193", "x", "9999"):
+            assert send_json("/api/v1/groups/" + group + "/effect", "POST", fade)[0] == 400
+        for spec in ({"mode": "fade", "steps": [True]}, {"mode": "fade", "steps": [32]},
+                     {"mode": "flash", "steps": [2] * 10}, {"mode": "fade", "steps": []},
+                     {"mode": "flash", "steps": [2], "speed": 0}, {"mode": "flash", "steps": [2], "speed": None},
+                     {"mode": "off", "steps": [2]}, {"mode": "blink", "steps": [2]}):
+            assert send_json(effect_url, "POST", spec)[0] == 400
+        assert send_json(url + "/group", "PUT", {"group": 193})[0] == 400
+        assert send_json("/api/v1/lights/7/group", "PUT", {"group": 42})[0] == 404
+        before = info()["radio"]["tx"]
+        assert send_json(url + "/group", "PUT", {"group": 42}) == (202, {"queued": True, "group": 42})
+        wait_for(lambda: info()["radio"]["tx"] == before + 1)
+        assert send_json(effect_url, "POST", fade) == (202, {"queued": True, "group": 42})
+        wait_for(lambda: info()["radio"]["tx"] == before + 3)
+        assert send_json(effect_url, "POST", {"mode": "flash", "steps": [2, 0]})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == before + 5)
+        assert send_json(effect_url, "POST", {"mode": "off"})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == before + 6)
+        assert info()["lights"][0]["on"] and info()["lights"][0]["bri"] == 70, "Group state is not reported"
         # State-only saves are debounced by the upstream core.
         time.sleep(3.1)
     assert os.stat(Path(state) / "brmesh.json").st_mode & 0o777 == 0o600

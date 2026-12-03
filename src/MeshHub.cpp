@@ -36,10 +36,14 @@ struct __attribute__((packed)) StoredLight {
   uint16_t mireds;
 };
 
-enum JobKind : uint8_t { JOB_SCAN, JOB_BIND, JOB_LIGHT };
+enum JobKind : uint8_t { JOB_SCAN, JOB_BIND, JOB_LIGHT, JOB_GROUP_ASSIGN, JOB_GROUP_ON,
+                         JOB_GROUP_EFFECT, JOB_GROUP_OFF };
+constexpr size_t MAX_GROUP_QUEUE = 128;
 struct Job {
   JobKind kind;
   String uid;
+  uint8_t group = 0;
+  GroupEffect effect;
 };
 
 Config g_cfg;
@@ -246,6 +250,24 @@ size_t buildCommand(const Light& l, uint8_t cmd[6]) {
   }
 }
 
+bool groupAction(const Job& j) {
+  return j.kind == JOB_GROUP_ON || j.kind == JOB_GROUP_EFFECT || j.kind == JOB_GROUP_OFF;
+}
+
+void discardGroupActions(uint8_t group) {
+  for (auto it = g_jobs.begin(); it != g_jobs.end();) {
+    if (groupAction(*it) && it->group == group) it = g_jobs.erase(it);
+    else ++it;
+  }
+}
+
+bool groupQueueRoom(uint8_t group, size_t needed) {
+  size_t depth = g_jobs.size();
+  for (const auto& j : g_jobs)
+    if (groupAction(j) && j.group == group) --depth;
+  return depth + needed <= MAX_GROUP_QUEUE;
+}
+
 void processQueue() {
   if (g_jobs.empty() || !MeshRadio::ready() || MeshRadio::busy()) return;
   Job job = g_jobs.front();
@@ -256,6 +278,14 @@ void processQueue() {
   if (job.kind == JOB_SCAN) {
     f = g_builder.scan(false);
     duration = SCAN_TX_MS;
+  } else if (groupAction(job)) {
+    if (job.kind == JOB_GROUP_EFFECT) {
+      const auto& e = job.effect;
+      f = g_builder.groupEffect(job.group, e.flash, e.speed, e.steps, e.count, g_set.meshKey);
+    } else {
+      f = g_builder.groupPower(job.group, job.kind == JOB_GROUP_ON, g_set.meshKey);
+    }
+    duration = g_set.txMs;
   } else {
     Light* l = find(job.uid);
     if (!l) return;
@@ -263,6 +293,9 @@ void processQueue() {
       f = g_builder.bind(l->did, l->addr, g_set.meshKey, l->key);
       duration = BIND_TX_MS;
       l->lastBind = millis();
+    } else if (job.kind == JOB_GROUP_ASSIGN) {
+      f = g_builder.assignGroup(l->addr, job.group, g_set.meshKey);
+      duration = g_set.txMs;
     } else {
       uint8_t cmd[6];
       size_t n = buildCommand(*l, cmd);
@@ -270,7 +303,11 @@ void processQueue() {
       duration = g_set.txMs;
     }
   }
-  MeshRadio::broadcast(f, duration);
+  const bool sent = f.len && MeshRadio::broadcast(f, duration);
+  if (!sent && job.kind >= JOB_GROUP_ASSIGN) {
+    if (job.kind == JOB_GROUP_ON) discardGroupActions(job.group);
+    log("Group %u command could not be sent", job.group);
+  }
 }
 
 // ------------------------------------------------------------- receive --
@@ -365,6 +402,33 @@ void processRx() {
 }  // namespace
 
 // ------------------------------------------------------------ public API --
+
+bool assignGroup(const Light& light, uint8_t group) {
+  if (!light.addr || group > fastcon::kMaxUserGroup || g_jobs.size() >= MAX_GROUP_QUEUE)
+    return false;
+  // Do not move an assignment across already queued group commands.
+  g_jobs.push_back({JOB_GROUP_ASSIGN, light.uid, group, {}});
+  return true;
+}
+
+bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
+  if (!group || group > fastcon::kMaxUserGroup || effect.speed < 1 || effect.speed > 100 ||
+      effect.count < 1 || effect.count > fastcon::kMaxEffectSteps) return false;
+  for (size_t i = 0; i < effect.count; ++i)
+    if (effect.steps[i] > fastcon::kMaxEffectColour) return false;
+  if (!groupQueueRoom(group, 2)) return false;
+  discardGroupActions(group);
+  g_jobs.push_back({JOB_GROUP_ON, "", group, {}});
+  g_jobs.push_back({JOB_GROUP_EFFECT, "", group, effect});
+  return true;
+}
+
+bool stopGroupEffect(uint8_t group) {
+  if (!group || group > fastcon::kMaxUserGroup || !groupQueueRoom(group, 1)) return false;
+  discardGroupActions(group);
+  g_jobs.push_back({JOB_GROUP_OFF, "", group, {}});
+  return true;
+}
 
 void begin(const Config& cfg) {
   g_cfg = cfg;
@@ -508,6 +572,11 @@ String edit(Light& l, const String& name, int addr, int type) {
   if (addr >= 0 && addr != l.addr) {
     if (addr < 1 || addr > 255) return "Mesh address must be 1-255.";
     if (addressUsed((uint8_t)addr, &l)) return "Mesh address " + String(addr) + " is already used.";
+    // An assignment requested for the old address must not follow a rebind.
+    for (auto it = g_jobs.begin(); it != g_jobs.end();) {
+      if (it->kind == JOB_GROUP_ASSIGN && it->uid == l.uid) it = g_jobs.erase(it);
+      else ++it;
+    }
     l.addr = (uint8_t)addr;
     changed = true;
     if (l.hasDid) {
@@ -608,6 +677,10 @@ String setMeshKey(const String& hex) {
   if (h.startsWith("0X")) h = h.substring(2);
   if (!parseHex(h, k, 4)) return "Mesh key must be 8 hex characters, e.g. 32323035.";
   if (memcmp(k, g_set.meshKey, 4) == 0) return "";
+  // An effect queued for the old mesh must not transmit under the new key.
+  for (auto it = g_jobs.begin(); it != g_jobs.end();)
+    if (it->kind >= JOB_GROUP_ASSIGN) it = g_jobs.erase(it);
+    else ++it;
   memcpy(g_set.meshKey, k, 4);
   g_prefs.begin(PREFS_NS, false);
   g_prefs.putString("key", h);

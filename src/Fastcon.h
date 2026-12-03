@@ -57,6 +57,10 @@ uint8_t capabilities(uint16_t type);
 const char* typeName(uint16_t type);
 bool isLight(uint16_t type);
 
+constexpr uint8_t kMaxUserGroup = 192;
+constexpr size_t kMaxEffectSteps = 9;
+constexpr uint8_t kMaxEffectColour = 31;
+
 struct Frame {
   uint8_t len = 0;
   uint8_t data[kFrameLen];
@@ -76,6 +80,12 @@ class Builder {
              const uint8_t deviceKey[4]);
   // Single-light control command (cmd = 1 or 6 bytes, see light* below).
   Frame light(uint16_t meshAddr, const uint8_t meshKey[4], const uint8_t* cmd, size_t cmdLen);
+
+  // group 0 is supported only when clearing a light's saved assignment.
+  Frame assignGroup(uint8_t addr, uint8_t group, const uint8_t meshKey[4]);
+  Frame groupPower(uint8_t group, bool on, const uint8_t meshKey[4]);
+  Frame groupEffect(uint8_t group, bool flash, uint8_t speed, const uint8_t* steps,
+                    size_t count, const uint8_t meshKey[4]);
 
  private:
   Frame generate(uint8_t type, const uint8_t* data, size_t len, const uint8_t* key,

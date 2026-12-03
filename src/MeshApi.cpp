@@ -4,6 +4,7 @@
 #include <BaseCore.h>
 #include <uri/UriBraces.h>
 
+#include "GroupEffectJson.h"
 #include "MeshHub.h"
 #include "MeshMqtt.h"
 #include "MeshRadio.h"
@@ -287,6 +288,39 @@ void handleDeleteLight() {
   sendDoc(200, doc);
 }
 
+void groupQueued(int group) {
+  JsonDocument doc;
+  doc["queued"] = true;
+  doc["group"] = group;
+  sendDoc(202, doc);
+}
+
+void handleAssignGroup() {
+  if (!BaseCore::authorize()) return;
+  // Require an exact saved ID rather than accepting a name or mesh address.
+  const String id = WebServer::urlDecode(srv().pathArg(0));
+  MeshHub::Light* light = MeshHub::find(id);
+  if (!light) return sendError(404, "Unknown light ID.");
+  JsonDocument in;
+  if (!readBody(in)) return;
+  if (in.size() != 1 || !in["group"].is<int>()) return sendError(400, "Send only integer group (0-192).");
+  const int group = in["group"].as<int>();
+  if (group < 0 || group > fastcon::kMaxUserGroup) return sendError(400, "Group must be 0-192.");
+  if (!MeshHub::assignGroup(*light, group)) return sendError(503, "Cannot queue group assignment.");
+  groupQueued(group);
+}
+
+void handleGroupEffect() {
+  if (!BaseCore::authorize()) return;
+  const int group = GroupEffectJson::groupNumber(WebServer::urlDecode(srv().pathArg(0)));
+  if (!group) return sendError(400, "Group must be 1-192.");
+  JsonDocument in;
+  if (!readBody(in)) return;
+  const auto result = GroupEffectJson::enqueue(group, in.as<JsonObjectConst>());
+  if (result.error) return sendError(result.badRequest ? 400 : 503, result.error);
+  groupQueued(group);
+}
+
 void handleGetState() {
   if (!BaseCore::authorize()) return;
   if (WebServer::urlDecode(srv().pathArg(0)) == "all") return sendError(405, "Use PUT to set the state of all lights.");
@@ -426,6 +460,8 @@ void begin(const char* fwVersion) {
   s.on(UriBraces("/api/v1/lights/{}/state"), HTTP_PUT, handleSetState);
   s.on(UriBraces("/api/v1/lights/{}/state"), HTTP_POST, handleSetState);
   s.on(UriBraces("/api/v1/lights/{}/bind"), HTTP_POST, handleBind);
+  s.on(UriBraces("/api/v1/lights/{}/group"), HTTP_PUT, handleAssignGroup);
+  s.on(UriBraces("/api/v1/groups/{}/effect"), HTTP_POST, handleGroupEffect);
   s.on("/api/v1/scan", HTTP_POST, handleScan);
   s.on("/api/v1/discovered", HTTP_GET, handleDiscovered);
   s.on("/api/v1/settings", HTTP_GET, handleGetSettings);

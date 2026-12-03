@@ -15,6 +15,7 @@
 #include <optional>
 #endif
 
+#include "GroupEffectJson.h"
 #include "MeshHub.h"
 
 namespace MeshMqtt {
@@ -24,6 +25,7 @@ namespace {
 struct Inbound {
   String topic;
   String payload;
+  bool retained;
 };
 
 const char* g_fw = "";
@@ -190,7 +192,7 @@ void onEvent(void*, esp_event_base_t, int32_t id, void* data) {
       if (e->current_data_offset == 0 && e->data_len == e->total_data_len && e->data_len < 1024) {
         std::lock_guard<std::mutex> lock(g_inboxLock);
         if (g_inbox.size() < 16)
-          g_inbox.push_back({String(e->topic, e->topic_len), String(e->data, e->data_len)});
+          g_inbox.push_back({String(e->topic, e->topic_len), String(e->data, e->data_len), e->retain != 0});
       }
       break;
     default:
@@ -271,6 +273,17 @@ void handleInbound(const Inbound& m) {
     MeshHub::scan();
     return;
   }
+  const String groups = g_base + "/group/";
+  if (m.topic.startsWith(groups) && m.topic.endsWith("/effect/set")) {
+    if (!g_connected || m.retained) return;
+    const int group = GroupEffectJson::groupNumber(
+        m.topic.substring(groups.length(), m.topic.length() - 11));
+    JsonDocument doc;
+    if (!group || deserializeJson(doc, m.payload) || !doc.is<JsonObject>()) return;
+    const auto result = GroupEffectJson::enqueue(group, doc.as<JsonObjectConst>());
+    if (result.error) MeshHub::log("MQTT group %u: %s", static_cast<unsigned>(group), result.error);
+    return;
+  }
   String prefix = g_base + "/light/";
   if (m.topic.startsWith(prefix) && m.topic.endsWith("/set")) {
     String name = m.topic.substring(prefix.length(), m.topic.length() - 4);
@@ -347,6 +360,7 @@ void loop() {
     g_justConnected = false;
     MeshHub::log("MQTT: connected");
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/light/+/set").c_str(), 0);
+    esp_mqtt_client_subscribe_single(g_client, (g_base + "/group/+/effect/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/scan").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (s.mqttPrefix + "/status").c_str(), 0);
     publishAll();

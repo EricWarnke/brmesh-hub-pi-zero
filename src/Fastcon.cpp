@@ -181,6 +181,35 @@ Frame Builder::light(uint16_t meshAddr, const uint8_t meshKey[4], const uint8_t*
   return generate(CMD_CONTROL, data, 12, meshKey, true, meshAddr >> 8);
 }
 
+// Group/effect layouts and slider mapping documented by dennispg/esphome-fastcon
+// v1.1.1 (MIT), components/fastcon/fastcon_controller.cpp. See docs/API.md.
+Frame Builder::assignGroup(uint8_t addr, uint8_t group, const uint8_t meshKey[4]) {
+  if (!addr || group > kMaxUserGroup) return {};
+  const uint8_t data[] = {0x21, addr, group};
+  return generate(CMD_CONTROL, data, sizeof(data), meshKey, false, 0);
+}
+
+Frame Builder::groupPower(uint8_t group, bool on, const uint8_t meshKey[4]) {
+  if (!group || group > kMaxUserGroup) return {};
+  const uint8_t data[] = {0x43, 0x2A, 0xA8, group, static_cast<uint8_t>(on ? 0xFF : 0)};
+  return generate(CMD_CONTROL, data, sizeof(data), meshKey, true, 0);
+}
+
+Frame Builder::groupEffect(uint8_t group, bool flash, uint8_t speed, const uint8_t* steps,
+                           size_t count, const uint8_t meshKey[4]) {
+  if (!group || group > kMaxUserGroup || speed < 1 || speed > 100 ||
+      !steps || count < 1 || count > kMaxEffectSteps) return {};
+  for (size_t i = 0; i < count; ++i)
+    if (steps[i] > kMaxEffectColour) return {};
+  uint8_t data[12] = {};
+  data[0] = static_cast<uint8_t>(((count + 2) << 4) | 0x0C);
+  data[1] = group;
+  data[2] = static_cast<uint8_t>(flash ? 200 - 2 * (speed - 1) : 101 - speed);
+  memcpy(data + 3, steps, count);
+  data[3] |= flash ? 0xC0 : 0x40;
+  return generate(CMD_CONTROL, data, count + 3, meshKey, true, 0);
+}
+
 // --------------------------------------------------------- light payloads --
 
 size_t lightOff(uint8_t out[6]) {

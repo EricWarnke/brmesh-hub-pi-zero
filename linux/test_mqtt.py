@@ -99,6 +99,20 @@ with tempfile.TemporaryDirectory() as state:
             eventually(lambda:http("/api/mesh")["lights"][0]["bri"] == 77)
             assert subscribe(discovery["state_topic"])["state"]=="ON"
 
+            def radio_tx():
+                return http("/api/mesh")["radio"]["tx"]
+
+            eventually(lambda: radio_tx() == 3)
+            effect_topic = f"brmesh/{node}/group/42/effect/set"
+            fade = '{"mode":"fade","speed":45,"steps":[2,4,1]}'
+            subprocess.check_call(command(pub,"-t",effect_topic,"-m",fade))
+            eventually(lambda: radio_tx() == 5)
+            subprocess.check_call(command(pub,"-t",effect_topic,"-m",'{"mode":"off"}'))
+            eventually(lambda: radio_tx() == 6)
+            subprocess.check_call(command(pub,"-t",f"brmesh/{node}/group/0/effect/set","-m",fade))
+            time.sleep(.45)
+            assert radio_tx() == 6, "Group zero must not broadcast"
+
             # A broker restart must restore availability and discovery,
             # including on a broker that didn't retain its previous state.
             stop(mosq)
@@ -106,6 +120,16 @@ with tempfile.TemporaryDirectory() as state:
             mosq=start_broker()
             eventually(mqtt_connected)
             assert subscribe(f"homeassistant/light/{node}/{light['uid']}/config")==discovery
+
+            # Disconnect the hub before publishing a retained effect. A later
+            # subscription must not start that effect on its own.
+            stop(app)
+            subprocess.check_call(command(pub,"-t",effect_topic,"-r","-m",fade))
+            app=start_hub()
+            eventually(mqtt_connected)
+            assert subscribe(f"homeassistant/light/{node}/{light['uid']}/config")==discovery
+            time.sleep(.75)
+            assert radio_tx() == 0, "A retained effect must not play at startup"
 
             # Simulate the Pi starting before the network/broker. Neither the
             # MQTT settings nor the pairing should need to be entered again.

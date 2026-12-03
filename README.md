@@ -179,6 +179,11 @@ Commands use the Home Assistant JSON schema:
 {"state": "ON", "brightness": 180, "color": {"r": 255, "g": 120, "b": 0}}
 ```
 
+## Native fades and flashes (experimental)
+
+Native FastCon groups can run fades or flashes on the bulbs themselves. See
+[setup and Home Assistant MQTT examples](docs/API.md#native-fastcon-groups-and-effects-experimental).
+
 ## REST API
 
 There's a JSON API at `/api/v1` for scripts and other systems. The full reference, with curl, Python and
