@@ -71,6 +71,7 @@ with tempfile.TemporaryDirectory() as state:
     with running(state):
         title= request("/")[1]
         assert "BRMesh Hub" in title and "scanLights" in title and "Firmware Update" not in title
+        assert "lt-group-assign" in title and "Assign group" in title
         assert request("/api/mesh", headers={"Host": "nonlocal.example"})[0] == 403
         assert request("/api/mesh/scan", "POST", "", {"Origin":"http://different.example"})[0] == 403
         assert info()["autoAdd"] is False and not info()["lights"]

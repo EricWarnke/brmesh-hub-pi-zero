@@ -173,6 +173,9 @@ function lightHtml(l) {
     '<button type="submit" class="primary sm">Save</button>' +
     (l.hasDid ? '<button type="button" class="sm lt-bind">Bind again</button>' : '') +
     '<button type="button" class="sm danger lt-del">Remove</button></div>' +
+    '<div class="row"><label>Native group <input type="number" class="lt-group-number" min="0" max="192" step="1" placeholder="0–192"></label>' +
+    '<button type="button" class="sm lt-group-assign">Assign group</button></div>' +
+    '<p class="hint">Same group as Home Assistant. Enter 0 to clear. The light stores its group; the hub cannot confirm it.</p>' +
     '<p class="hint">' + (l.hasDid ? 'Device ID ' + esc(l.did) + '. Changing the address re-binds the light; if it doesn\'t take it, switch the light off and on.'
       : 'Added by address: the hub sends to address ' + l.addr + ' but can\'t re-bind it.') + '</p></form>';
   return h;
@@ -319,6 +322,28 @@ ltList.addEventListener('click', async e => {
     showTopic(f.querySelector('.tp'), f.querySelector('.nm').value);
   }
   else if (t.classList.contains('lt-bind')) meshPost('/api/mesh/bind', {uid}, $('ltMsg'));
+  else if (t.classList.contains('lt-group-assign')) {
+    const input = el.querySelector('.lt-group-number'), group = input.valueAsNumber;
+    if (!Number.isInteger(group) || group < 0 || group > 192) {
+      return setMsg($('ltMsg'), 'Enter a whole group number from 0 to 192.', false);
+    }
+    t.disabled = true;
+    try {
+      const res = await fetch('/api/v1/lights/' + encodeURIComponent(uid) + '/group', {
+        method: 'PUT', headers: {'Content-Type': 'application/json'}, body: JSON.stringify({group})
+      });
+      if (!res.ok) {
+        const body = await res.json().catch(() => ({}));
+        return setMsg($('ltMsg'), body.error || 'Could not queue the assignment.', false);
+      }
+      setMsg($('ltMsg'), 'Native group assignment queued for ' + name + '.', true);
+      meshPoll();
+    } catch (_) {
+      setMsg($('ltMsg'), 'Group assignment request failed.', false);
+    } finally {
+      t.disabled = false;
+    }
+  }
   else if (t.classList.contains('lt-del')) {
     if (confirm('Remove "' + name + '" from the hub? The light keeps its mesh address and key.')) meshPost('/api/mesh/remove', {uid}, $('ltMsg'));
   }

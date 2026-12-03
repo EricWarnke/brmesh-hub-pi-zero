@@ -105,13 +105,24 @@ with tempfile.TemporaryDirectory() as state:
             eventually(lambda: radio_tx() == 3)
             effect_topic = f"brmesh/{node}/group/42/effect/set"
             fade = '{"mode":"fade","speed":45,"steps":[2,4,1]}'
+            group_cfg_topic = f"homeassistant/number/{node}/{light['uid']}_native_group/config"
+            group_cfg = subscribe(group_cfg_topic)
+            assert group_cfg["device"] == discovery["device"]
+            assert group_cfg["mode"] == "box" and group_cfg["retain"] is False
+            assert (group_cfg["min"], group_cfg["max"], group_cfg["step"]) == (0, 192, 1)
+            for invalid in ("193", "42.5", "-4", "4e1", "true", "42.", "", "0x42"):
+                subprocess.check_call(command(pub,"-t",group_cfg["command_topic"],"-m",invalid))
+            time.sleep(.45)
+            assert radio_tx() == 3, "Invalid group assignments must not be transmitted"
+            subprocess.check_call(command(pub,"-t",group_cfg["command_topic"],"-m","42.0"))
+            eventually(lambda: radio_tx() == 4)
             subprocess.check_call(command(pub,"-t",effect_topic,"-m",fade))
-            eventually(lambda: radio_tx() == 5)
-            subprocess.check_call(command(pub,"-t",effect_topic,"-m",'{"mode":"off"}'))
             eventually(lambda: radio_tx() == 6)
+            subprocess.check_call(command(pub,"-t",effect_topic,"-m",'{"mode":"off"}'))
+            eventually(lambda: radio_tx() == 7)
             subprocess.check_call(command(pub,"-t",f"brmesh/{node}/group/0/effect/set","-m",fade))
             time.sleep(.45)
-            assert radio_tx() == 6, "Group zero must not broadcast"
+            assert radio_tx() == 7, "Group zero must not broadcast"
 
             # A broker restart must restore availability and discovery,
             # including on a broker that didn't retain its previous state.
@@ -125,11 +136,12 @@ with tempfile.TemporaryDirectory() as state:
             # subscription must not start that effect on its own.
             stop(app)
             subprocess.check_call(command(pub,"-t",effect_topic,"-r","-m",fade))
+            subprocess.check_call(command(pub,"-t",group_cfg["command_topic"],"-r","-m","42"))
             app=start_hub()
             eventually(mqtt_connected)
             assert subscribe(f"homeassistant/light/{node}/{light['uid']}/config")==discovery
             time.sleep(.75)
-            assert radio_tx() == 0, "A retained effect must not play at startup"
+            assert radio_tx() == 0, "Retained effects and assignments must not replay at startup"
 
             # Simulate the Pi starting before the network/broker. Neither the
             # MQTT settings nor the pairing should need to be entered again.

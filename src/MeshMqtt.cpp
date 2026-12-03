@@ -158,9 +158,36 @@ void forgetOldTopic(const MeshHub::Light& l) {
   g_published[l.uid] = now;
 }
 
+String groupAssignmentTopic(const String& uid) {
+  return g_base + "/light/" + uid + "/group/set";
+}
+
+void publishGroupAssignmentConfig(const MeshHub::Light& l) {
+  JsonDocument doc;
+  doc["name"] = "Assign native group";
+  doc["unique_id"] = g_node + "_" + l.uid + "_native_group";
+  doc["command_topic"] = groupAssignmentTopic(l.uid);
+  doc["availability_topic"] = g_base + "/status";
+  doc["entity_category"] = "config";
+  doc["icon"] = "mdi:group";
+  doc["mode"] = "box";
+  doc["min"] = 0;
+  doc["max"] = fastcon::kMaxUserGroup;
+  doc["step"] = 1;
+  doc["retain"] = false;
+  // The device stores group membership, and there is no confirmed readback.
+  // No state topic: this entry requests a write; it is not a membership list.
+  doc["optimistic"] = true;
+  addDevice(doc, &l);
+  String out;
+  serializeJson(doc, out);
+  publish(configTopic("number", l.uid + String("_native_group")), out, true);
+}
+
 void publishLight(const MeshHub::Light& l) {
   forgetOldTopic(l);
   publishLightConfig(l);
+  publishGroupAssignmentConfig(l);
   publishState(l);
 }
 
@@ -285,6 +312,35 @@ void handleInbound(const Inbound& m) {
     return;
   }
   String prefix = g_base + "/light/";
+  if (m.topic.startsWith(prefix) && m.topic.endsWith("/group/set")) {
+    if (!g_connected || m.retained) return;
+    // Stable mesh device ID, not a display name or implicitly addressed group.
+    String uid = m.topic.substring(prefix.length(), m.topic.length() - 10);
+    MeshHub::Light* l = MeshHub::find(uid);
+    if (!l) return;
+    const String value = m.payload;
+    if (!value.length() || value.length() > 16) return;
+    // HA's Number command can be formatted as "42.0". Accept only a
+    // whole nonnegative decimal value, with an optional zero fraction.
+    int group = 0;
+    bool digits = false, decimal = false, fraction = false;
+    for (char c : value) {
+      if (c == '.' && digits && !decimal) { decimal = true; continue; }
+      if (c < '0' || c > '9') return;
+      if (decimal) {
+        if (c != '0') return;
+        fraction = true;
+      } else {
+        digits = true;
+        group = group * 10 + c - '0';
+        if (group > fastcon::kMaxUserGroup) return;
+      }
+    }
+    if (!digits || (decimal && !fraction)) return;
+    if (!MeshHub::assignGroup(*l, group))
+      MeshHub::log("MQTT: could not queue native group assignment for %s", l->name);
+    return;
+  }
   if (m.topic.startsWith(prefix) && m.topic.endsWith("/set")) {
     String name = m.topic.substring(prefix.length(), m.topic.length() - 4);
     MeshHub::Light* l = MeshHub::findByTopic(name);
@@ -313,6 +369,7 @@ void begin(const char* fwVersion) {
   l.lightAdded = [](const MeshHub::Light& x) { publishLight(x); };
   l.lightRemoved = [](const String& uid) {
     publish(configTopic("light", uid), "", true);
+    publish(configTopic("number", uid + "_native_group"), "", true);
     auto it = g_published.find(uid);
     if (it != g_published.end()) {
       publish(topicBase(it->second) + "/state", "", true);
@@ -360,6 +417,7 @@ void loop() {
     g_justConnected = false;
     MeshHub::log("MQTT: connected");
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/light/+/set").c_str(), 0);
+    esp_mqtt_client_subscribe_single(g_client, (g_base + "/light/+/group/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/group/+/effect/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/scan").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (s.mqttPrefix + "/status").c_str(), 0);

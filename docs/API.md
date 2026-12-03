@@ -311,12 +311,22 @@ data:
 ```
 
 Use separate group IDs for each tree and stagger the start messages from
-a Home Assistant script. MQTT starts and stops effects, but cannot assign
-membership. Do not retain commands; the hub ignores retained messages
-replayed on subscribe. No change to the Pi's loopback listener or the
-broker's permissions is required by this implementation. If a custom
-broker ACL is in use, the group command topic must already be permitted
-or be explicitly authorized by the operator.
+a Home Assistant script.
+
+The hub's **Lights → Edit → Assign group** control submits the same REST
+request. Every discovered light also gets an **Assign native group** field on its
+Home Assistant device page. Enter the same group number for the lights
+that should act together, or enter 0 for a light you want to remove from
+its native group. This does the same device-side write as the REST endpoint.
+The field shows the requested value, not a verified readback, and it is
+not a second membership list. Standard Home Assistant light-group helpers
+do not change a light's native group. Simple scripts can also publish a
+whole group number to `brmesh/<node>/light/<exact-light-id>/group/set`.
+
+Do not retain commands; the hub ignores retained messages replayed on
+subscribe. No change to the Pi's loopback listener is required. If a
+custom broker ACL is in use, the relevant group topics must already be
+permitted or be explicitly authorized by the operator.
 
 Protocol reference: [dennispg/esphome-fastcon v1.1.1 group/effect implementation](https://github.com/dennispg/esphome-fastcon/blob/v1.1.1/components/fastcon/fastcon_controller.cpp)
 (MIT). Host tests verify packet layout and queue behaviour, not physical
