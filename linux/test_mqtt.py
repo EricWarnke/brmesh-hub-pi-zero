@@ -138,8 +138,8 @@ with tempfile.TemporaryDirectory() as state:
 
             c = HTTPConnection("127.0.0.1", http_port, timeout=2)
             try:
-                spec = {"name": "Christmas", "group": 43, "mode": "steady",
-                        "step": 4, "duration": 25, "colours": ["#ff3300"]}
+                spec = {"name": "Christmas", "group": 43, "mode": "native_fade", "speed": 65,
+                        "step": 4, "duration": 0, "colours": ["#ff0000", "#00ff00"]}
                 c.request("POST", "/api/v1/scenes", json.dumps(spec), {"Content-Type": "application/json"})
                 resp = c.getresponse()
                 assert resp.status == 201
@@ -150,10 +150,11 @@ with tempfile.TemporaryDirectory() as state:
             assert scene["name"] == "Christmas" and scene["retain"] is False
             assert radio_tx() == 8
             subprocess.check_call(command(pub, "-t", scene["command_topic"], "-m", "PRESS"))
-            eventually(lambda: radio_tx() == 9 and http("/api/v1/scenes")["run"]["active"])
+            # A native scene sends group on, then the effect.
+            eventually(lambda: radio_tx() == 10 and http("/api/v1/scenes")["run"]["active"])
             stop_scene = subscribe(f"homeassistant/button/{node}/scene_stop/config")
             subprocess.check_call(command(pub, "-t", stop_scene["command_topic"], "-m", "PRESS"))
-            eventually(lambda: radio_tx() == 10 and not http("/api/v1/scenes")["run"]["active"])
+            eventually(lambda: radio_tx() == 11 and not http("/api/v1/scenes")["run"]["active"])
 
             # A broker restart must restore availability and discovery,
             # including on a broker that didn't retain its previous state.
