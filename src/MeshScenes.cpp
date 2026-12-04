@@ -377,14 +377,28 @@ void loop() {
   }
 }
 
-void noteGroupOffSent(uint8_t group) {
-  if (!runState.stopping) return;
-  auto& remaining = runState.stopRemaining;
-  auto end = remaining.ids + remaining.count;
-  auto found = std::find(remaining.ids, end, group);
-  if (found == end) return;
+static bool removeGroup(Groups& groups, uint8_t group) {
+  auto end = groups.ids + groups.count;
+  auto found = std::find(groups.ids, end, group);
+  if (found == end) return false;
   std::move(found + 1, end, found);
-  --remaining.count;
+  --groups.count;
+  return true;
+}
 
+void noteGroupOffSent(uint8_t group) {
+  if (runState.stopping) removeGroup(runState.stopRemaining, group);
+}
+
+bool releaseStoppingGroup(uint8_t group) {
+  if (!runState.stopping) return true;
+  Groups targets = runState.scene.groups;
+  if (!removeGroup(targets, group)) return true;
+  // Commit the takeover before replacing queued Off jobs. A restart must
+  // not bring the old Stop back for this group, even if other Offs remain.
+  if (!rememberStopTargets(targets)) return false;
+  runState.scene.groups = targets;
+  removeGroup(runState.stopRemaining, group);
+  return true;
 }
 } // namespace MeshScenes

@@ -353,8 +353,10 @@ auto-start saved scenes, including on restart, and has no RF acknowledgement.
 The hub remembers Stop targets for both timed and Until stopped scenes. A
 restart does not replay the effect or resume the timer: use **Stop** if the
 lights are still running. Stop targets remain saved until the hub finishes
-broadcasting the off commands locally. Light power-loss behaviour depends on
-the lights. Replacing the effect directly on the lights is not reported
+broadcasting the off commands locally. A manual group fade or flash accepted
+while Stop is in progress takes over that group: an already-started Off may
+finish, but no old Off is queued again, even after a restart. Other groups
+keep stopping. Light power-loss behaviour depends on the lights. Replacing the effect directly on the lights is not reported
 back to the hub.
 
 GET and POST `/api/v1/scenes` list and create; PUT and DELETE

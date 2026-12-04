@@ -240,4 +240,34 @@ with tempfile.TemporaryDirectory() as state:
         wait_for(lambda: info()["radio"]["tx"] == 2 and not scene_data()["run"]["active"])
     with running(state):
         assert not scene_data()["run"]["active"] and info()["radio"]["tx"] == 0
+
+    def stop_with_manual_takeover():
+        # Give the simulated first Off a long enough transmit window to
+        # exercise replacement before the second group's queued Off can run.
+        assert send_json("/api/v1/settings", "PATCH", {"tx_ms": 700})[0] == 200
+        assert send_json("/api/v1/scenes/3/run", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 4)
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 5)
+        manual = "/api/v1/groups/43/effect"
+        assert send_json(manual, "POST", {"mode": "fade", "steps": []})[0] == 400
+        assert scene_data()["run"]["groups"] == [42, 43]
+        assert send_json(manual, "POST", fade) == (202, {"queued": True, "group": 43})
+        assert scene_data()["run"]["groups"] == [42] and scene_data()["run"]["stopping"]
+
+    with running(state):
+        stop_with_manual_takeover()
+        # Exactly four starts, one Off for Group 42, and one manual on/effect pair.
+        wait_for(lambda: info()["radio"]["tx"] == 7 and not scene_data()["run"]["active"])
+        time.sleep(1.1)
+        assert info()["radio"]["tx"] == 7, "An old Stop must not supersede the manual effect"
+
+    with running(state):
+        stop_with_manual_takeover()
+        # Restart before the original Stop is done: Group 43 must stay released.
+        assert info()["radio"]["tx"] == 5
+    with running(state):
+        assert scene_data()["run"]["groups"] == [42] and info()["radio"]["tx"] == 0
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 1 and not scene_data()["run"]["active"])
 print("Passed upstream page and HTTP routes, Scan → Add → Control, and multi-group scene timing and restart.")

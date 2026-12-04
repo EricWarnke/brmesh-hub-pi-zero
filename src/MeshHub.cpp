@@ -471,12 +471,14 @@ bool groupStartsPending(const uint8_t* groups, size_t count) {
         batchContainsGroup(groups, count, job.group)) return true;
   return false;
 }
-bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect) {
+static bool enqueueGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect,
+                                bool manual) {
   if (!validateGroupBatch(groups, count) || effect.speed < 1 || effect.speed > 100 ||
       effect.count < 1 || effect.count > fastcon::kMaxEffectSteps) return false;
   for (size_t i = 0; i < effect.count; ++i)
     if (effect.steps[i] > fastcon::kMaxEffectColour) return false;
   if (!groupBatchRoom(groups, count, 2)) return false;
+  if (manual && !MeshScenes::releaseStoppingGroup(groups[0])) return false;
   for (size_t i = 0; i < count; ++i) {
     const auto group = groups[i];
     discardGroupActions(group);
@@ -485,8 +487,11 @@ bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& e
   }
   return true;
 }
+bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect) {
+  return enqueueGroupEffects(groups, count, effect, false);
+}
 bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
-  return startGroupEffects(&group, 1, effect);
+  return enqueueGroupEffects(&group, 1, effect, true);
 }
 bool stopGroupEffects(const uint8_t* groups, size_t count) {
   if (!validateGroupBatch(groups, count) || !groupBatchRoom(groups, count, 1)) return false;
