@@ -1,12 +1,16 @@
 // Linux/BlueZ kernel HCI transport for the upstream MeshRadio interface.
-// This does not take the controller away from bluetoothd. Run no other
+// This does not take the controller away from bluetoothd, and does not need
+// it either: the hub powers the adapter up itself. Run no other
 // scanner/advertiser on this adapter while the hub is active.
 #include "MeshRadio.h"
+#include "RadioLinux.h"
 #include "HciDeadline.h"
+#include "HciFilter.h"
 #include <array>
 #include <cerrno>
 #include <deque>
 #include <poll.h>
+#include <sys/ioctl.h>
 #include <sys/socket.h>
 #include <unistd.h>
 #include <vector>
@@ -17,11 +21,12 @@ constexpr int HCI_PROTOCOL=1, HCI_SOL=0, HCI_FILTER_OPT=2;
 constexpr uint16_t LE_ADV_PARAMS=0x2006, LE_ADV_DATA=0x2008, LE_ADV_ENABLE=0x200a;
 constexpr uint16_t LE_SCAN_PARAMS=0x200b, LE_SCAN_ENABLE=0x200c;
 constexpr size_t MAX_QUEUE=48;
+constexpr unsigned long HCI_DEV_UP=_IOW('H',201,int);
 struct HciAddr { sa_family_t family; uint16_t index, channel; };
 struct HciFilter { uint32_t types, events[2]; uint16_t opcode; };
 int fd=-1;
 uint16_t adapter=0;
-bool scanning=false, advertising=false, simulation=false;
+bool scanning=false, advertising=false, simulation=false, kernelFilter=false;
 uint32_t deadline=0, retry=0, received=0, sent=0, dropped=0;
 std::deque<RxPacket> frames;
 
@@ -92,7 +97,14 @@ void shutDown() {
 }
 }
 void selectLinuxAdapter(uint16_t index,bool test) { adapter=index; simulation=test; }
+void setLinuxKernelFilter(bool enabled) { kernelFilter=enabled; }
 void stopLinuxRadio() { shutDown(); }
+int linuxFd() { return fd; }
+int linuxTimeoutMs() {
+  if(!simulation && fd<0) return std::max<int32_t>(0,static_cast<int32_t>(retry-millis()));
+  if(!advertising) return -1;
+  return std::max<int32_t>(0,static_cast<int32_t>(deadline-millis()));
+}
 
 bool begin() {
   if(simulation) return true;
@@ -101,12 +113,21 @@ bool begin() {
     std::fprintf(stderr,"Bluetooth socket: %s\n",strerror(errno));
     shutDown(); return false;
   }
+  // Power the adapter up if nothing else has (for example with bluetoothd
+  // disabled). EALREADY means it was already up.
+  if(ioctl(fd,HCI_DEV_UP,static_cast<int>(adapter)) && errno!=EALREADY)
+    std::fprintf(stderr,"Bluetooth hci%u power-up: %s\n",adapter,strerror(errno));
   const HciAddr address{AF_BLUETOOTH,adapter,0};
   const HciFilter filter{1u<<4,{(1u<<14)|(1u<<15),1u<<(62-32)},0};
   if(bind(fd,reinterpret_cast<const sockaddr*>(&address),sizeof(address)) ||
      setsockopt(fd,HCI_SOL,HCI_FILTER_OPT,&filter,sizeof(filter))) {
     std::fprintf(stderr,"Bluetooth hci%u: %s\n",adapter,strerror(errno));
     shutDown(); return false;
+  }
+  if(kernelFilter) {
+    const sock_fprog program=LinuxHci::advertFilter();
+    if(setsockopt(fd,SOL_SOCKET,SO_ATTACH_FILTER,&program,sizeof(program)))
+      std::fprintf(stderr,"Bluetooth hci%u: kernel filter not attached (%s)\n",adapter,strerror(errno));
   }
   // Passive, no per-address duplicate suppression (BRMesh lights share an address).
   scanning=cmd(LE_SCAN_PARAMS,{0,0x60,0,0x30,0,0,0}) && cmd(LE_SCAN_ENABLE,{1,0});

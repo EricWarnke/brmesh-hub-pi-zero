@@ -9,6 +9,8 @@ static const char MESH_HTML[] = R"rawliteral(
 <style>
 .h2row{display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:12px}
 .h2row h2{margin:0}
+.lt-sort{display:flex;align-items:center;gap:8px;margin:0 0 12px}
+.lt-sort select{width:auto;max-width:100%;padding:5px 10px}
 button.sm{padding:5px 10px;font-size:13px}
 button.act{border-color:var(--accent);color:var(--accent)}
 input[type=number],select{width:100%;padding:9px 10px;border:1px solid var(--line);border-radius:7px;background:var(--bg);color:var(--fg);font:inherit}
@@ -46,6 +48,11 @@ ol.steps{margin:0 0 4px;padding-left:20px;font-size:14px}
 ol.steps li{margin:2px 0}
 pre.log{max-height:260px;overflow:auto;font-size:12px;line-height:1.5;background:var(--bg);border:1px solid var(--line);border-radius:7px;padding:8px 10px;margin:0;white-space:pre-wrap;word-break:break-word}
 details summary{cursor:pointer;font-size:14px;color:var(--muted);margin-top:14px}
+#sceneGroupPicker{margin-bottom:8px}
+#sceneGroupPicker summary{margin:0;padding:8px 10px;border:1px solid var(--line);border-radius:7px;color:inherit;background:var(--bg);overflow-wrap:anywhere}
+#sceneGroupChoices{max-height:200px;overflow:auto;padding:4px 10px;border:1px solid var(--line);border-radius:7px;margin-top:4px}
+#sceneGroupChoices label{display:flex;align-items:center;gap:8px;margin:0;min-height:36px;cursor:pointer}
+#sceneGroupChoices > p{margin:6px 0}
 </style>
 
 <section class="card">
@@ -56,6 +63,13 @@ details summary{cursor:pointer;font-size:14px;color:var(--muted);margin-top:14px
       <button type="button" class="sm" id="allOff">All off</button>
     </div>
   </div>
+  <label class="lt-sort" for="lightSort">Sort by
+    <select id="lightSort">
+      <option value="name">Name</option>
+      <option value="address">Mesh address</option>
+      <option value="group">Native group</option>
+    </select>
+  </label>
   <div id="ltList"><p class="empty">Loading…</p></div>
   <div class="msg" id="ltMsg"></div>
 </section>
@@ -76,6 +90,46 @@ details summary{cursor:pointer;font-size:14px;color:var(--muted);margin-top:14px
   <h3>Found by scan</h3>
   <div id="discList"><p class="empty">Nothing yet.</p></div>
   <div class="msg" id="addMsg"></div>
+</section>
+
+<section class="card" data-page="scenes">
+  <div class="h2row"><h2>Scenes</h2><button type="button" class="sm" id="sceneNew">New scene</button></div>
+  <div id="sceneList"><p class="empty">No saved scenes yet.</p></div>
+  <p class="hint">Saved scenes show up as buttons on the BRMesh Hub device in Home Assistant.</p>
+</section>
+<section class="card" id="sceneEditor" data-page="scenes">
+  <div class="h2row"><h2 id="sceneHeading">New scene</h2><span class="pill" id="sceneRunState">Idle</span></div>
+  <form id="sceneForm">
+    <div class="grid2">
+      <div><label for="sceneName">Name</label><input id="sceneName" type="text" maxlength="32" placeholder="e.g. Christmas trees"></div>
+      <div><label id="sceneGroupsLabel">Groups</label>
+        <details id="sceneGroupPicker">
+          <summary id="sceneGroupSummary" aria-labelledby="sceneGroupsLabel sceneGroupSummary">Choose groups</summary>
+          <div id="sceneGroupChoices" role="group" aria-labelledby="sceneGroupsLabel"></div>
+        </details></div>
+      <div><label for="sceneMode">Scene type</label><select id="sceneMode">
+        <option value="native_fade">Native fade</option>
+        <option value="native_flash">Native flash</option>
+      </select></div>
+      <div><label for="sceneTiming">Run for</label><select id="sceneTiming">
+        <option value="timed">Timed</option>
+        <option value="until_stopped">Until stopped</option>
+      </select></div>
+      <div id="sceneDurationWrap"><label for="sceneDuration">Duration (seconds)</label><input id="sceneDuration" type="number" min="1" max="3600" value="30" required></div>
+        <div id="sceneSpeedWrap"><label for="sceneSpeed">Native speed (1–100)</label><input id="sceneSpeed" type="number" min="1" max="100" value="65" required></div>
+    </div>
+    <p id="sceneModeHelp" class="hint"></p>
+    <label>Colour sequence</label>
+    <div id="scenePalette" class="row" style="flex-wrap:wrap"></div>
+    <button type="button" class="sm" id="sceneAdd">Add colour</button>
+    <div class="row" style="flex-wrap:wrap">
+      <button type="submit" class="primary">Save scene</button>
+      <button type="button" id="scenePreview">Preview without saving</button>
+      <button type="button" id="sceneStop">Stop</button>
+    </div>
+    <p class="hint">Preview and Run affect the selected group only. Stop turns that group off; Timed also turns it off when the timer ends.</p>
+    <p id="sceneMsg" class="msg" role="status" aria-live="polite"></p>
+  </form>
 </section>
 
 <section class="card" data-page="settings">
@@ -200,7 +254,8 @@ function updateLight(el, l) {
   const meta = el.querySelector('.lt-meta');
   const status = l.pending ? '<span class="warn">waiting for the light to confirm the bind</span>'
     : l.heard >= 0 ? (l.heard < 900 ? '<span class="okc">heard ' + ago(l.heard) + '</span>' : 'heard ' + ago(l.heard)) : 'not heard yet';
-  meta.innerHTML = 'Address ' + l.addr + ' · ' + esc(l.typeName) + ' · ' + status;
+  const groupLabel = l.native_group_sent ? 'Group ' + esc(l.native_group_sent) : 'Ungrouped';
+  meta.innerHTML = 'Address ' + l.addr + ' · ' + groupLabel + ' · ' + esc(l.typeName) + ' · ' + status;
   const group = el.querySelector('.lt-group-number');
   const lastSent = l.native_group_sent == null ? '' : String(l.native_group_sent);
   if (group.dataset.lastSent !== lastSent && group.dataset.touched !== '1') group.value = lastSent;
@@ -213,12 +268,36 @@ function updateLight(el, l) {
   const w = el.querySelector('.lt-white'); if (w) w.classList.toggle('act', l.mode === MODE.WHITE);
 }
 
+const lightSortKey = 'brmesh-hub-light-sort-v1';
+const lightSort = $('lightSort');
+const lightSortModes = ['name', 'address', 'group'];
+const lightNames = new Intl.Collator(undefined, {numeric: true, sensitivity: 'base'});
+let lastLights = null;
+try {
+  const saved = localStorage.getItem(lightSortKey);
+  if (lightSortModes.includes(saved)) lightSort.value = saved;
+} catch (_) {}
+lightSort.addEventListener('change', () => {
+  try { localStorage.setItem(lightSortKey, lightSort.value); } catch (_) {}
+  if (lastLights) renderLights(lastLights);
+});
+
+function lightsInDisplayOrder(lights, mode) {
+  const group = l => l.native_group_sent || Infinity;
+  return [...lights].sort((a, b) => {
+    if (mode === 'address' && a.addr !== b.addr) return a.addr - b.addr;
+    if (mode === 'group' && group(a) !== group(b)) return group(a) - group(b);
+    return lightNames.compare(a.name, b.name) || a.addr - b.addr || lightNames.compare(a.uid, b.uid);
+  });
+}
+
 function renderLights(d) {
+  lastLights = d;
   const list = $('ltList');
   if (!d.lights.length) { list.innerHTML = '<p class="empty">No lights yet. Scan for them below.</p>'; return; }
   list.querySelector('.empty')?.remove();
   const keep = new Set();
-  d.lights.forEach((l, i) => {
+  lightsInDisplayOrder(d.lights, lightSort.value).forEach((l, i) => {
     keep.add(l.uid);
     let el = list.querySelector('.lt[data-uid="' + CSS.escape(l.uid) + '"]');
     if (el && el.dataset.sig !== lightSig(l) && el.querySelector('.lt-form').hidden) { el.remove(); el = null; }
@@ -405,6 +484,199 @@ $('mqForm').onsubmit = async e => {
   const j = await meshPost('/api/mesh/mqtt', d, $('mqMsg'));
   if (j.ok) { $('mqPass').value = ''; mesh.filled = false; }
 };
+
+const sceneTab = document.createElement('a');
+sceneTab.href = '#scenes'; sceneTab.dataset.tab = 'scenes'; sceneTab.textContent = 'Scenes';
+$('tabs').insertBefore(sceneTab, $('tabs').lastElementChild);
+showPage();
+
+const sceneState = {slot:0, colours:['#ff0000','#00ff00','#ffff00'], saved:[], groups:[], selected:new Set(), groupTouched:false, refreshing:false};
+const sceneNative = [['#ff0000','Red'],['#00ff00','Green'],['#0000ff','Blue'],['#ffff00','Yellow'],
+  ['#00ffff','Cyan'],['#ff00ff','Purple'],['#ffffff','White'],['#000000','Off']];
+const sceneModeLabel = {fade:'Fade',cycle:'Colour cycle',steady:'Steady colour',flash:'Flash',native_fade:'Native fade',native_flash:'Native flash'};
+
+function scenePalette() {
+  $('scenePalette').replaceChildren();
+  const count = sceneState.colours.length;
+  for (let i=0;i<count;i++) {
+    const cell = document.createElement('span'); cell.className = 'row'; cell.style.margin = '0';
+    const input = document.createElement('select');
+    input.setAttribute('aria-label','Colour '+(i+1));
+    const swatch = document.createElement('span');
+    swatch.setAttribute('aria-hidden','true');
+    swatch.style.cssText = 'width:18px;height:18px;border-radius:4px;border:1px solid var(--line);flex:none';
+    for (const [v,label] of sceneNative) input.add(new Option(label,v));
+    const valid = sceneNative.some(([v]) => v === sceneState.colours[i]);
+    if (!valid) input.add(new Option('Choose a native colour','',true,true));
+    input.required = true;
+    input.value = valid ? sceneState.colours[i] : '';
+    swatch.style.background = input.value || 'transparent';
+    input.oninput = () => { sceneState.colours[i] = input.value; swatch.style.background = input.value || 'transparent'; };
+    cell.append(swatch, input);
+    if (count > 1) {
+      const remove = document.createElement('button');
+      remove.type = 'button'; remove.className = 'sm'; remove.textContent = '×';
+      remove.setAttribute('aria-label','Remove colour '+(i+1));
+      remove.onclick = () => { sceneState.colours.splice(i,1); scenePalette(); };
+      cell.append(remove);
+    }
+    $('scenePalette').append(cell);
+  }
+  $('sceneAdd').hidden = count >= 9;
+}
+function sceneMode() {
+  const flash = $('sceneMode').value === 'native_flash';
+  $('sceneModeHelp').textContent = flash
+    ? 'The lights flash between preset colours on their own. Preview only when it is safe to flash.'
+    : 'The lights handle the fade. Speed is a device setting, not seconds per colour.';
+  scenePalette();
+}
+function sceneTiming() {
+  const timed = $('sceneTiming').value === 'timed';
+  $('sceneDurationWrap').hidden = !timed;
+  $('sceneDuration').disabled = !timed;
+}
+const sceneTargetGroups = s => s.groups || (s.group ? [s.group] : []);
+const sceneGroupLabel = ids => (ids.length === 1 ? 'Group ' : 'Groups ')+ids.join(', ');
+function sceneGroupSummary() {
+  const ids = [...sceneState.selected].sort((a,b)=>a-b);
+  $('sceneGroupSummary').textContent = ids.length
+    ? (ids.length <= 3 ? sceneGroupLabel(ids) : ids.length+' groups selected')
+    : 'Choose groups';
+}
+function sceneGroups() {
+  const host = $('sceneGroupChoices'), groups = new Map(sceneState.groups);
+  for (const id of sceneState.selected) if (!groups.has(id)) groups.set(id,0);
+  if (!sceneState.slot && !sceneState.groupTouched && !sceneState.selected.size && groups.size === 1)
+    sceneState.selected.add(groups.keys().next().value);
+  host.replaceChildren();
+  if (!groups.size) {
+    const p = document.createElement('p'); p.className = 'hint';
+    p.textContent = 'Assign a group under Lights first.'; host.append(p);
+  }
+  for (const [id,count] of [...groups].sort((a,b)=>a[0]-b[0])) {
+    const label = document.createElement('label');
+    const input = document.createElement('input');
+    input.type = 'checkbox'; input.value = String(id);
+    input.checked = sceneState.selected.has(id);
+    input.onchange = () => {
+      sceneState.groupTouched = true;
+      if (input.checked && sceneState.selected.size >= 64) {
+        input.checked = false; setMsg($('sceneMsg'),'Choose up to 64 groups.',false); return;
+      }
+      if (input.checked) sceneState.selected.add(id); else sceneState.selected.delete(id);
+      if (!count && !input.checked) label.remove();
+      sceneGroupSummary();
+    };
+    label.append(input,'Group '+id+' · '+(count ? count+' '+(count === 1 ? 'light' : 'lights') : 'no assigned lights'));
+    host.append(label);
+  }
+  sceneGroupSummary();
+}
+function sceneGroupsValid() {
+  const ids = [...sceneState.selected];
+  const missing = ids.filter(id=>!sceneState.groups.some(([group])=>group === id));
+  if (ids.length && !missing.length) return true;
+  setMsg($('sceneMsg'),missing.length ? sceneGroupLabel(missing)+' no longer assigned. Remove from this scene.' : 'Choose at least one group.',false);
+  $('sceneGroupPicker').open = true;
+  $('sceneGroupSummary').focus();
+  return false;
+}
+$('sceneGroupPicker').addEventListener('keydown',e=>{
+  if (e.key === 'Escape' && $('sceneGroupPicker').open) {
+    $('sceneGroupPicker').open = false; $('sceneGroupSummary').focus();
+  }
+});
+function sceneEdit(s) {
+  sceneState.slot = s?.slot || 0;
+  $('sceneHeading').textContent = s ? 'Edit scene' : 'New scene';
+  $('sceneName').value = s?.name || ''; $('sceneMode').value = s?.mode === 'native_flash' ? 'native_flash' : 'native_fade';
+  $('sceneTiming').value = s?.duration === 0 ? 'until_stopped' : 'timed';
+  $('sceneDuration').value = s?.duration || 30;
+  sceneTiming();
+  $('sceneSpeed').value = s?.speed || 65;
+  sceneState.selected = new Set(s ? sceneTargetGroups(s) : []);
+  sceneState.groupTouched = Boolean(s);
+  $('sceneGroupPicker').open = false;
+  sceneGroups();
+  sceneState.colours = s ? [...s.colours] : ['#ff0000','#00ff00','#ffff00'];
+  sceneMode();
+}
+function sceneInput() {
+  const mode = $('sceneMode').value;
+  const colours = sceneState.colours;
+  return {name:$('sceneName').value.trim(), groups:[...sceneState.selected].sort((a,b)=>a-b), mode,
+    duration:$('sceneTiming').value === 'until_stopped' ? 0 : Number($('sceneDuration').value), step:4,
+    speed:Number($('sceneSpeed').value) || 65, colours};
+}
+async function sceneReq(path, method='GET', data) {
+  const r = await fetch(path,{method,cache:'no-store',...(data ? {
+    headers:{'Content-Type':'application/json'},body:JSON.stringify(data)} : {})});
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || 'Request failed.');
+  return j;
+}
+async function sceneDo(fn, msg) {
+  try { await fn(); setMsg($('sceneMsg'),msg,true); await scenesPoll(); }
+  catch(e) { setMsg($('sceneMsg'),e.message || 'Request failed.',false); }
+}
+function sceneRender(saved) {
+  const host = $('sceneList');
+  host.replaceChildren();
+  if (!saved.length) { const p = document.createElement('p'); p.className='empty'; p.textContent='No saved scenes yet.'; host.append(p); }
+  for (const s of saved) {
+    const line = document.createElement('div'); line.className='item';
+    const info = document.createElement('div'); info.className='info';
+    const title = document.createElement('b'); title.textContent=s.name;
+    const hint = document.createElement('div'); hint.className='sub';
+    hint.textContent = s.runnable ? sceneModeLabel[s.mode]+' · '+sceneGroupLabel(sceneTargetGroups(s))+' · '+(s.duration === 0 ? 'Until stopped' : s.duration+' s')
+      : 'Older scene · Edit and save as a native effect';
+    info.append(title,hint); line.append(info);
+    const button = (label, click) => {
+      const b=document.createElement('button'); b.type='button'; b.className='sm'; b.textContent=label; b.onclick=click; line.append(b);
+    };
+    if (s.runnable) button('Run',() => sceneDo(() => sceneReq('/api/v1/scenes/'+s.slot+'/run','POST'),'Scene started.'));
+    button('Edit',() => {sceneEdit(s); $('sceneEditor').scrollIntoView({block:'start'}); $('sceneName').focus();});
+    button('Delete',() => {if (confirm('Delete "'+s.name+'"?')) sceneDo(async () => {
+      await sceneReq('/api/v1/scenes/'+s.slot,'DELETE'); if (s.slot===sceneState.slot) sceneEdit();
+    },'Scene deleted.');});
+    host.append(line);
+  }
+}
+async function scenesPoll() {
+  if (sceneState.refreshing || location.hash !== '#scenes') return;
+  sceneState.refreshing = true;
+  try {
+    const [data,lights] = await Promise.all([sceneReq('/api/v1/scenes'),sceneReq('/api/v1/lights')]);
+    const groups = new Map();
+    for (const l of lights) if (l.native_group_sent > 0) groups.set(l.native_group_sent,(groups.get(l.native_group_sent)||0)+1);
+    const sorted = [...groups].sort((a,b)=>a[0]-b[0]);
+    if (JSON.stringify(sorted) !== JSON.stringify(sceneState.groups)) {
+      sceneState.groups = sorted; sceneGroups();
+    }
+    if (JSON.stringify(data.scenes) !== JSON.stringify(sceneState.saved)) {
+      sceneState.saved = data.scenes; sceneRender(data.scenes);
+    }
+    $('sceneRunState').textContent = data.run.active ? (data.run.stopping ? 'Stopping' : 'Running · '+sceneGroupLabel(sceneTargetGroups(data.run))+(data.run.until_stopped ? ' · Until stopped' : '')) : 'Idle';
+    $('sceneStop').disabled = !data.run.active;
+  } catch(e) { if (!$('sceneMsg').textContent) setMsg($('sceneMsg'),'Could not load scenes.',false); }
+  finally { sceneState.refreshing = false; }
+}
+$('sceneTiming').onchange=sceneTiming;
+$('sceneMode').onchange=sceneMode;
+$('sceneAdd').onclick=()=>{if(sceneState.colours.length<9) {sceneState.colours.push('#ffffff'); scenePalette();}};
+$('sceneNew').onclick=()=>{sceneEdit(); $('sceneEditor').scrollIntoView({block:'start'}); $('sceneName').focus();};
+$('scenePreview').onclick=()=>{if ($('sceneForm').reportValidity() && sceneGroupsValid()) sceneDo(() => sceneReq('/api/v1/scenes/preview','POST',sceneInput()),'Preview started.');};
+$('sceneStop').onclick=()=>sceneDo(()=>sceneReq('/api/v1/scenes/stop','POST'),'Stop requested.');
+$('sceneForm').onsubmit=e=>{e.preventDefault();
+  if (!sceneGroupsValid()) return;
+  const slot=sceneState.slot;
+  sceneDo(async()=>{await sceneReq('/api/v1/scenes'+(slot?'/'+slot:''),slot?'PUT':'POST',sceneInput()); sceneEdit();},'Saved. Look for its button on the BRMesh Hub device in Home Assistant.');
+};
+sceneEdit();
+window.addEventListener('hashchange',scenesPoll);
+scenesPoll();
+setInterval(scenesPoll,2000);
 
 meshPoll();
 setInterval(meshPoll, 2000);

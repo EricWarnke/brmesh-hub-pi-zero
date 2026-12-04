@@ -7,6 +7,7 @@
 #include <deque>
 
 #include "MeshRadio.h"
+#include "MeshScenes.h"
 
 namespace MeshHub {
 
@@ -291,13 +292,6 @@ void discardGroupActions(uint8_t group) {
   }
 }
 
-bool groupQueueRoom(uint8_t group, size_t needed) {
-  size_t depth = g_jobs.size();
-  for (const auto& j : g_jobs)
-    if (groupAction(j) && j.group == group) --depth;
-  return depth + needed <= MAX_GROUP_QUEUE;
-}
-
 void processQueue() {
   if (g_jobs.empty() || !MeshRadio::ready() || MeshRadio::busy()) return;
   Job job = g_jobs.front();
@@ -334,6 +328,7 @@ void processQueue() {
     }
   }
   const bool sent = f.len && MeshRadio::broadcast(f, duration);
+  if (sent && job.kind == JOB_GROUP_OFF) MeshScenes::noteGroupOffSent(job.group);
   if (sent && job.kind == JOB_GROUP_ASSIGN) {
     if (auto* light = find(job.uid)) {
       if (light->nativeGroup != job.group) {
@@ -450,34 +445,84 @@ bool assignGroup(const Light& light, uint8_t group) {
   return true;
 }
 
-bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
-  if (!group || group > fastcon::kMaxUserGroup || effect.speed < 1 || effect.speed > 100 ||
+// Match the whole set before changing the queue. Never start or stop a
+// subset if there is not enough room for the complete scene.
+static bool validateGroupBatch(const uint8_t* groups, size_t count) {
+  if (!groups || !count || count > kMaxSceneGroups) return false;
+  for (size_t i = 0; i < count; ++i) {
+    if (!groups[i] || groups[i] > fastcon::kMaxUserGroup) return false;
+    for (size_t j = 0; j < i; ++j) if (groups[j] == groups[i]) return false;
+  }
+  return true;
+}
+static bool batchContainsGroup(const uint8_t* groups, size_t count, uint8_t group) {
+  for (size_t i = 0; i < count; ++i) if (groups[i] == group) return true;
+  return false;
+}
+static bool groupBatchRoom(const uint8_t* groups, size_t count, size_t jobsPerGroup) {
+  size_t depth = g_jobs.size();
+  for (const auto& job : g_jobs)
+    if (groupAction(job) && batchContainsGroup(groups, count, job.group)) --depth;
+  return depth + count * jobsPerGroup <= MAX_GROUP_QUEUE;
+}
+bool groupStartsPending(const uint8_t* groups, size_t count) {
+  for (const auto& job : g_jobs)
+    if ((job.kind == JOB_GROUP_ON || job.kind == JOB_GROUP_EFFECT) &&
+        batchContainsGroup(groups, count, job.group)) return true;
+  return false;
+}
+static bool enqueueGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect,
+                                bool manual) {
+  if (!validateGroupBatch(groups, count) || effect.speed < 1 || effect.speed > 100 ||
       effect.count < 1 || effect.count > fastcon::kMaxEffectSteps) return false;
   for (size_t i = 0; i < effect.count; ++i)
     if (effect.steps[i] > fastcon::kMaxEffectColour) return false;
-  if (!groupQueueRoom(group, 2)) return false;
-  discardGroupActions(group);
-  g_jobs.push_back({JOB_GROUP_ON, "", group, {}});
-  g_jobs.push_back({JOB_GROUP_EFFECT, "", group, effect});
+  if (!groupBatchRoom(groups, count, 2)) return false;
+  if (manual && !MeshScenes::releaseStoppingGroup(groups[0])) return false;
+  for (size_t i = 0; i < count; ++i) {
+    const auto group = groups[i];
+    discardGroupActions(group);
+    g_jobs.push_back({JOB_GROUP_ON, "", group, {}});
+    g_jobs.push_back({JOB_GROUP_EFFECT, "", group, effect});
+  }
+  return true;
+}
+bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect) {
+  return enqueueGroupEffects(groups, count, effect, false);
+}
+bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
+  return enqueueGroupEffects(&group, 1, effect, true);
+}
+bool stopGroupEffects(const uint8_t* groups, size_t count) {
+  if (!validateGroupBatch(groups, count) || !groupBatchRoom(groups, count, 1)) return false;
+  for (size_t i = 0; i < count; ++i) {
+    discardGroupActions(groups[i]);
+    g_jobs.push_back({JOB_GROUP_OFF, "", groups[i], {}});
+  }
   return true;
 }
 
+bool groupStopsPending(const uint8_t* groups, size_t count) {
+  for (const auto& job : g_jobs)
+    if (job.kind == JOB_GROUP_OFF && batchContainsGroup(groups, count, job.group)) return true;
+  return false;
+}
+
 bool stopGroupEffect(uint8_t group) {
-  if (!group || group > fastcon::kMaxUserGroup || !groupQueueRoom(group, 1)) return false;
-  discardGroupActions(group);
-  g_jobs.push_back({JOB_GROUP_OFF, "", group, {}});
-  return true;
+  return stopGroupEffects(&group, 1);
 }
 
 void begin(const Config& cfg) {
   g_cfg = cfg;
   g_builder.setSequence((uint8_t)(esp_random() % 254 + 1));
   loadAll();
+  MeshScenes::begin();
   log("%u light(s) loaded", (unsigned)g_lights.size());
 }
 
 void loop() {
   processRx();
+  MeshScenes::loop();
   processQueue();
   if (g_dirty && millis() - g_dirtyAt >= SAVE_DELAY_MS) saveLights();
 }

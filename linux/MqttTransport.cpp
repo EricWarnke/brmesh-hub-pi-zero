@@ -1,3 +1,4 @@
+#include <LinuxWake.h>
 #include <mqtt_client.h>
 #include <mosquitto.h>
 #include <cstring>
@@ -12,6 +13,7 @@ struct LinuxMqttClient {
   void* user=nullptr;
   void emit(esp_mqtt_event_id_t id,esp_mqtt_event_t data={}) {
     if(callback) callback(user,nullptr,id,&data);
+    LinuxWake::notify();  // the main loop handles MQTT events
   }
 };
 esp_mqtt_client_handle_t esp_mqtt_client_init(const esp_mqtt_client_config_t* c) {

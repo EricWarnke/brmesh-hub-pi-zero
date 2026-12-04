@@ -17,6 +17,7 @@
 
 #include "GroupEffectJson.h"
 #include "MeshHub.h"
+#include "MeshScenes.h"
 
 namespace MeshMqtt {
 
@@ -200,9 +201,34 @@ void publishLight(const MeshHub::Light& l) {
   publishState(l);
 }
 
+uint32_t g_sceneRevision = 0;
+const char* scenePrefix = "scene_";
+String sceneTopic(unsigned slot) { return g_base + "/scenes/" + (slot ? String(slot) : String("stop")) + "/set"; }
+
+void publishScenes() {
+  for (unsigned i = 0; i <= MeshScenes::slots; ++i) {
+    const auto topic = configTopic("button", String(scenePrefix) + (i ? String(i) : String("stop")));
+    const char* n = i ? MeshScenes::name(i) : "Stop scene";
+    if (i && !MeshScenes::runnable(i)) { publish(topic, "", true); continue; }
+    JsonDocument doc;
+    doc["name"] = n;
+    doc["unique_id"] = g_node + "_" + scenePrefix + (i ? String(i) : String("stop"));
+    doc["command_topic"] = sceneTopic(i);
+    doc["availability_topic"] = g_base + "/status";
+    doc["retain"] = false;
+    doc["payload_press"] = "PRESS";
+    doc["icon"] = i ? "mdi:palette" : "mdi:stop";
+    addDevice(doc, nullptr);
+    String out; serializeJson(doc, out);
+    publish(topic, out, true);
+  }
+  g_sceneRevision = MeshScenes::revision();
+}
+
 void publishAll() {
   publish(g_base + "/status", "online", true);
   publishHubConfig();
+  publishScenes();
   for (const auto& l : MeshHub::lights()) {
     // Before 1.2 the topics used the device ID; clear what is left there.
     if (MeshHub::topicName(l) != l.uid) publish(topicBase(l.uid) + "/state", "", true);
@@ -307,6 +333,17 @@ void handleInbound(const Inbound& m) {
   }
   if (m.topic == g_base + "/scan") {
     MeshHub::scan();
+    return;
+  }
+  const String scenes = g_base + "/scenes/";
+  if (m.topic.startsWith(scenes) && m.topic.endsWith("/set")) {
+    if (!g_connected || m.retained || m.payload != "PRESS") return;
+    const String key = m.topic.substring(scenes.length(), m.topic.length() - 4);
+    if (key == "stop") { MeshScenes::stop(); return; }
+    for (unsigned i = 1; i <= MeshScenes::slots; ++i) if (key == String(i)) {
+      if (const auto* error = MeshScenes::run(i)) MeshHub::log("Scene: %s", error);
+      return;
+    }
     return;
   }
   const String groups = g_base + "/group/";
@@ -431,10 +468,13 @@ void loop() {
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/light/+/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/light/+/group/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/group/+/effect/set").c_str(), 0);
+    esp_mqtt_client_subscribe_single(g_client, (g_base + "/scenes/+/set").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (g_base + "/scan").c_str(), 0);
     esp_mqtt_client_subscribe_single(g_client, (s.mqttPrefix + "/status").c_str(), 0);
     publishAll();
   }
+
+  if (g_connected && g_sceneRevision != MeshScenes::revision()) publishScenes();
 
   for (int i = 0; i < 8; i++) {
     Inbound m;

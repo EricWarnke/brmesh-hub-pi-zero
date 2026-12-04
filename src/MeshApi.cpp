@@ -8,6 +8,7 @@
 #include "MeshHub.h"
 #include "MeshMqtt.h"
 #include "MeshRadio.h"
+#include "MeshScenes.h"
 
 namespace MeshApi {
 
@@ -323,6 +324,75 @@ void handleGroupEffect() {
   groupQueued(group);
 }
 
+unsigned sceneSlot() {
+  const String raw = srv().pathArg(0);
+  if (!raw.length() || raw.length() > 2) return 0;
+  for (char c : raw) if (c < '0' || c > '9') return 0;
+  const auto slot = raw.toInt();
+  return slot > 0 && slot <= MeshScenes::slots ? slot : 0;
+}
+
+void handleScenes() {
+  if (!BaseCore::authorize()) return;
+  JsonDocument out;
+  MeshScenes::writeList(out["scenes"].to<JsonArray>());
+  MeshScenes::writeActive(out["run"].to<JsonObject>());
+  sendDoc(200, out);
+}
+
+void sceneResult(const char* err, int success = 200) {
+  if (err) return sendError(400, err);
+  JsonDocument out;
+  out["ok"] = true;
+  MeshScenes::writeActive(out["run"].to<JsonObject>());
+  sendDoc(success, out);
+}
+
+bool sceneBody(JsonDocument& in) {
+  if (srv().arg("plain").length() > 2048) {
+    sendError(413, "Scene request is too large.");
+    return false;
+  }
+  return readBody(in);
+}
+
+void handleCreateScene() {
+  if (!BaseCore::authorize()) return;
+  JsonDocument in;
+  if (sceneBody(in)) sceneResult(MeshScenes::save(0, in.as<JsonObjectConst>()), 201);
+}
+
+void handleUpdateScene() {
+  if (!BaseCore::authorize()) return;
+  const auto slot = sceneSlot();
+  if (!slot || !*MeshScenes::name(slot)) return sendError(404, "Unknown scene.");
+  JsonDocument in;
+  if (sceneBody(in)) sceneResult(MeshScenes::save(slot, in.as<JsonObjectConst>()));
+}
+
+void handleDeleteScene() {
+  if (!BaseCore::authorize()) return;
+  const auto slot = sceneSlot();
+  if (!slot || !*MeshScenes::name(slot)) return sendError(404, "Unknown scene.");
+  sceneResult(MeshScenes::erase(slot));
+}
+
+void handlePreviewScene() {
+  if (!BaseCore::authorize()) return;
+  JsonDocument in;
+  if (sceneBody(in)) sceneResult(MeshScenes::preview(in.as<JsonObjectConst>()), 202);
+}
+
+void handleRunScene() {
+  if (!BaseCore::authorize()) return;
+  sceneResult(MeshScenes::run(sceneSlot()), 202);
+}
+
+void handleStopScene() {
+  if (!BaseCore::authorize()) return;
+  sceneResult(MeshScenes::stop(), 202);
+}
+
 void handleGetState() {
   if (!BaseCore::authorize()) return;
   if (WebServer::urlDecode(srv().pathArg(0)) == "all") return sendError(405, "Use PUT to set the state of all lights.");
@@ -464,6 +534,13 @@ void begin(const char* fwVersion) {
   s.on(UriBraces("/api/v1/lights/{}/bind"), HTTP_POST, handleBind);
   s.on(UriBraces("/api/v1/lights/{}/group"), HTTP_PUT, handleAssignGroup);
   s.on(UriBraces("/api/v1/groups/{}/effect"), HTTP_POST, handleGroupEffect);
+  s.on("/api/v1/scenes", HTTP_GET, handleScenes);
+  s.on("/api/v1/scenes", HTTP_POST, handleCreateScene);
+  s.on("/api/v1/scenes/preview", HTTP_POST, handlePreviewScene);
+  s.on("/api/v1/scenes/stop", HTTP_POST, handleStopScene);
+  s.on(UriBraces("/api/v1/scenes/{}"), HTTP_PUT, handleUpdateScene);
+  s.on(UriBraces("/api/v1/scenes/{}"), HTTP_DELETE, handleDeleteScene);
+  s.on(UriBraces("/api/v1/scenes/{}/run"), HTTP_POST, handleRunScene);
   s.on("/api/v1/scan", HTTP_POST, handleScan);
   s.on("/api/v1/discovered", HTTP_GET, handleDiscovered);
   s.on("/api/v1/settings", HTTP_GET, handleGetSettings);

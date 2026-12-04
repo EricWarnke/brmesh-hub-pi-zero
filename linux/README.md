@@ -33,23 +33,39 @@ set `FETCHCONTENT_SOURCE_DIR_ARDUINOJSON` and
 
 ```sh
 sudo useradd --system --user-group --shell /usr/sbin/nologin brmesh-hub
-sudo install -m 0755 build/brmesh-hub-linux /usr/local/bin/brmesh-hub-linux
+sudo install -s -m 0755 build/brmesh-hub-linux /usr/local/bin/brmesh-hub-linux
 sudo install -m 0644 linux/brmesh-hub.service /etc/systemd/system/brmesh-hub.service
 sudo systemctl daemon-reload
 sudo systemctl enable --now brmesh-hub.service
 ```
 
-Create the service account only if it does not already exist. The unit
+Create the service account only if it does not already exist. `install -s`
+strips debug symbols, which roughly halves the installed binary. The unit
 creates its private state directory under `/var/lib/brmesh-hub` and grants
 the service the Bluetooth capabilities it needs. A state directory from
 an earlier manual installation must be owned by the service account and
 remain private. The hub generates and saves a mesh key on first launch.
 
-If the Bluetooth adapter is not ready, use `bluetoothctl show` to check
-whether it is powered on. Fix any radio software block on the Pi before
-pairing. Do not run a second Bluetooth scanner or advertiser on the same
+The hub powers the Bluetooth adapter up itself, so `bluetoothd` is
+optional. If nothing else on the Pi uses Bluetooth, disabling it saves a
+few MB of RAM and removes a second scanner that can change the adapter's
+scan settings: `sudo systemctl disable --now bluetooth`. Leave
+`hciuart.service` enabled; it attaches the Zero W's built-in adapter.
+
+If the Bluetooth adapter is not ready, use `hciconfig` or, with bluetoothd
+running, `bluetoothctl show` to check whether it is powered on. Fix any
+radio software block on the Pi before pairing. Do not run a second Bluetooth scanner or advertiser on the same
 adapter while the hub is running. Use `journalctl -u brmesh-hub.service`
 for service and Bluetooth diagnostics.
+
+Experimental: `--hci-filter` in `ExecStart` attaches a small filter to the
+Bluetooth socket so the kernel drops advertisements from other devices
+(phones, TVs, beacons) before they wake the hub, which saves CPU in a busy
+radio environment. It only passes BRMesh frames whose manufacturer data
+comes first or right after the flags, so it is off by default until it has
+been checked on a Zero W with scan, pairing and normal commands. If you try
+it, check the journal for `kernel filter not attached`, and remove the
+option if a light stops showing up.
 
 The management page listens on Pi loopback only by design. For example, from
 a client with SSH access, open a local tunnel:

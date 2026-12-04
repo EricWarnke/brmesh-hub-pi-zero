@@ -12,7 +12,7 @@ static const char BASE_PAGE_HTML[] PROGMEM = R"rawliteral(<!DOCTYPE html>
 <title>%TITLE%</title>
 <style>
 :root{color-scheme:light;--bg:#f3f5f8;--card:#fff;--fg:#1d2430;--muted:#596579;--line:#c7d0dc;--accent:#175fc8;--accent-fg:#fff;--ok:#1a7033;--bad:#bd1826;--warn:#845700}
-:root[data-palette=dim]{color-scheme:dark;--bg:#2a313b;--card:#353e4a;--fg:#f0f3f7;--muted:#b6c3d2;--line:#667386;--accent:#98c0f7;--accent-fg:#102034;--ok:#87d2a0;--bad:#ffaaaa;--warn:#ffd078}
+:root[data-palette=dim]{color-scheme:light;--bg:#d6c4a5;--card:#e3d1b3;--fg:#302219;--muted:#594533;--line:#80694f;--accent:#6f3e24;--accent-fg:#ffeed1;--ok:#315127;--bad:#872b25;--warn:#6a430e}
 :root[data-palette=dark]{color-scheme:dark;--bg:#0f1419;--card:#181f27;--fg:#e6edf3;--muted:#a7b5c3;--line:#586779;--accent:#77afff;--accent-fg:#0b1727;--ok:#6bd581;--bad:#ff9298;--warn:#edbb5a}
 *{box-sizing:border-box}
 body{margin:0;background:var(--bg);color:var(--fg);font:15px/1.45 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif}
@@ -162,7 +162,9 @@ function showPage() {
   const cards = [...document.querySelectorAll('main > section.card')];
   const hasMain = cards.some(c => (c.dataset.page || 'main') === 'main');
   $('tabs').hidden = !hasMain;
-  const page = !hasMain ? '' : location.hash === '#settings' || (portal && !location.hash) ? 'settings' : 'main';
+  const wanted = location.hash.slice(1);
+  const page = !hasMain ? '' : wanted && cards.some(c => c.dataset.page === wanted) ? wanted
+    : (portal && !wanted) ? 'settings' : 'main';
   cards.forEach(c => { c.hidden = page && (c.dataset.page || 'main') !== page; });
   document.querySelectorAll('#tabs a').forEach(a => a.classList.toggle('on', a.dataset.tab === page));
 }

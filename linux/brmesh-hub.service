@@ -1,7 +1,9 @@
 [Unit]
 Description=BRMesh Hub for Linux
-After=bluetooth.service network-online.target
-Wants=bluetooth.service network-online.target
+# Ordering only. The hub powers the adapter up itself, so bluetoothd may be
+# disabled. It serves HTTP on loopback and retries MQTT on its own, so it
+# doesn't wait for network-online (which can hold up boot by a minute).
+After=hciuart.service bluetooth.service
 
 [Service]
 Type=simple

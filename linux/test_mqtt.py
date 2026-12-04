@@ -136,6 +136,26 @@ with tempfile.TemporaryDirectory() as state:
             time.sleep(.45)
             assert radio_tx() == 8, "Group zero must not broadcast"
 
+            c = HTTPConnection("127.0.0.1", http_port, timeout=2)
+            try:
+                spec = {"name": "Christmas", "group": 43, "mode": "native_fade", "speed": 65,
+                        "step": 4, "duration": 0, "colours": ["#ff0000", "#00ff00"]}
+                c.request("POST", "/api/v1/scenes", json.dumps(spec), {"Content-Type": "application/json"})
+                resp = c.getresponse()
+                assert resp.status == 201
+                resp.read()
+            finally:
+                c.close()
+            scene = subscribe(f"homeassistant/button/{node}/scene_1/config")
+            assert scene["name"] == "Christmas" and scene["retain"] is False
+            assert radio_tx() == 8
+            subprocess.check_call(command(pub, "-t", scene["command_topic"], "-m", "PRESS"))
+            # A native scene sends group on, then the effect.
+            eventually(lambda: radio_tx() == 10 and http("/api/v1/scenes")["run"]["active"])
+            stop_scene = subscribe(f"homeassistant/button/{node}/scene_stop/config")
+            subprocess.check_call(command(pub, "-t", stop_scene["command_topic"], "-m", "PRESS"))
+            eventually(lambda: radio_tx() == 11 and not http("/api/v1/scenes")["run"]["active"])
+
             # A broker restart must restore availability and discovery,
             # including on a broker that didn't retain its previous state.
             stop(mosq)
@@ -149,6 +169,7 @@ with tempfile.TemporaryDirectory() as state:
             stop(app)
             subprocess.check_call(command(pub,"-t",effect_topic,"-r","-m",fade))
             subprocess.check_call(command(pub,"-t",group_cfg["command_topic"],"-r","-m","42"))
+            subprocess.check_call(command(pub,"-t",scene["command_topic"],"-r","-m","PRESS"))
             app=start_hub()
             eventually(mqtt_connected)
             assert subscribe(f"homeassistant/light/{node}/{light['uid']}/config")==discovery
