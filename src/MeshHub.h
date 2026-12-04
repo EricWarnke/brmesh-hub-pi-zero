@@ -118,7 +118,7 @@ bool startGroupEffect(uint8_t group, const GroupEffect& effect);
 bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect);
 bool stopGroupEffects(const uint8_t* groups, size_t count);
 bool groupStartsPending(const uint8_t* groups, size_t count);
-bool setGroupRgb(uint8_t group, uint8_t r, uint8_t g, uint8_t b);
+bool groupStopsPending(const uint8_t* groups, size_t count);
 bool stopGroupEffect(uint8_t group);
 uint8_t supportedCaps(const Light& l);
 

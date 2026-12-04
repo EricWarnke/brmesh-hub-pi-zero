@@ -33,9 +33,10 @@ struct Scene {
 Scene scenes[slots];
 struct Run {
   Scene scene;
-  uint32_t start = 0;
+  uint32_t start = 0, lastStopAttempt = 0;
+  Groups stopRemaining;
   unsigned slot = 0;
-  bool active = false, stopping = false, timerStarted = false;
+  bool active = false, stopping = false, timerStarted = false, stopAttempted = false, clearFailed = false;
 } runState;
 uint32_t rev = 0;
 constexpr const char* activeKey = "scActiveGroups";
@@ -124,7 +125,7 @@ const char* read(JsonObjectConst o, Scene& out, bool saved) {
   if (saved && (!n || !strlen(n) || strlen(n) > 32 || !n[strspn(n, " \t\r\n")]))
     return "Enter a scene name (1–32 bytes).";
   if (n && strlen(n) <= 32) memcpy(out.name, n, strlen(n)+1);
-  if (!o.containsKey("groups")) {
+  if (o["groups"].isUnbound()) {
     if (!o["group"].is<int>() || o["group"].as<int>() < 1 ||
         o["group"].as<int>() > fastcon::kMaxUserGroup) return "Choose a numbered group.";
     out.groups.ids[out.groups.count++] = o["group"].as<int>();
@@ -138,9 +139,11 @@ const char* read(JsonObjectConst o, Scene& out, bool saved) {
   if (!o["duration"].is<int>() || o["duration"].as<int>() < (isNative(out.mode) ? 0 : 1) ||
       o["duration"].as<int>() > 3600) return "Choose Until stopped (0) or a duration of 1–3600 seconds.";
   out.duration = o["duration"].as<int>();
-  if (!o["step"].is<int>() || o["step"].as<int>() < 1 ||
-      o["step"].as<int>() > 120) return "Time per colour must be 1–120 seconds.";
-  out.step = o["step"].as<int>();
+  if (!isNative(out.mode) || !o["step"].isUnbound()) {
+    if (!o["step"].is<int>() || o["step"].as<int>() < 1 ||
+        o["step"].as<int>() > 120) return "Time per colour must be 1–120 seconds.";
+    out.step = o["step"].as<int>();
+  }
   if (isNative(out.mode)) {
     if (!o["speed"].is<int>() || o["speed"].as<int>() < 1 ||
         o["speed"].as<int>() > 100) return "Native speed must be 1–100.";
@@ -195,8 +198,8 @@ const char* start(const Scene& s, unsigned slot) {
                      runState.scene.groups.ids + runState.scene.groups.count))
     return "Stop the current scene before running without one of its groups.";
   if (!isNative(s.mode)) return "This older scene must be saved as a native effect before it can run.";
-  const Groups previous = runState.active && !runState.scene.duration ? runState.scene.groups : Groups{};
-  const Groups next = s.duration ? Groups{} : s.groups;
+  const Groups previous = runState.active ? runState.scene.groups : Groups{};
+  const Groups& next = s.groups;
   const bool changed = !(next == previous);
   if (changed && !rememberStopTargets(next))
     return "Could not save the scene’s stop targets.";
@@ -322,8 +325,10 @@ const char* run(unsigned slot) {
 }
 
 const char* stop() {
-  if (!runState.active) return nullptr;
-  runState.stopping = true;
+  if (runState.active && !runState.stopping) {
+    runState.stopRemaining = runState.scene.groups;
+    runState.stopping = true;
+  }
   return nullptr;
 }
 
@@ -348,13 +353,38 @@ void loop() {
     runState.start = millis();
     runState.timerStarted = true;
   }
-  const auto elapsed = millis() - runState.start;
-  if (runState.stopping || (s.duration && runState.timerStarted && elapsed >= s.duration*1000u)) {
-    if (!MeshRadio::ready() || !MeshHub::stopGroupEffects(s.groups.ids, s.groups.count)) return;
-    const bool clearTarget = !s.duration;
-    runState = {};
-    if (clearTarget && !rememberStopTargets(Groups{}))
+  const auto now = millis();
+  if (!runState.stopping && s.duration && runState.timerStarted &&
+      now - runState.start >= s.duration*1000u) stop();
+  if (!runState.stopping || !MeshRadio::ready() || MeshRadio::busy()) return;
+  auto& remaining = runState.stopRemaining;
+  if (MeshHub::groupStopsPending(remaining.ids, remaining.count)) return;
+  if (runState.stopAttempted && now - runState.lastStopAttempt < 1000u && remaining.count) return;
+  if (remaining.count) {
+    if (MeshHub::stopGroupEffects(remaining.ids, remaining.count)) {
+      runState.stopAttempted = true;
+      runState.lastStopAttempt = now;
+    }
+  } else if (!runState.clearFailed || now - runState.lastStopAttempt >= 1000u) {
+    // Do not clear recovery data while an off frame is still queued or
+    // being advertised. This tracks local sends, not bulb acknowledgement.
+    if (rememberStopTargets(Groups{})) runState = {};
+    else {
+      runState.clearFailed = true;
+      runState.lastStopAttempt = now;
       MeshHub::log("Could not clear the remembered scene stop targets.");
+    }
   }
+}
+
+void noteGroupOffSent(uint8_t group) {
+  if (!runState.stopping) return;
+  auto& remaining = runState.stopRemaining;
+  auto end = remaining.ids + remaining.count;
+  auto found = std::find(remaining.ids, end, group);
+  if (found == end) return;
+  std::move(found + 1, end, found);
+  --remaining.count;
+
 }
 } // namespace MeshScenes

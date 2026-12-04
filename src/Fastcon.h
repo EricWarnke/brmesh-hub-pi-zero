@@ -84,7 +84,6 @@ class Builder {
   // group 0 is supported only when clearing a light's saved assignment.
   Frame assignGroup(uint8_t addr, uint8_t group, const uint8_t meshKey[4]);
   Frame groupPower(uint8_t group, bool on, const uint8_t meshKey[4]);
-  Frame groupRgb(uint8_t group, uint8_t r, uint8_t g, uint8_t b, const uint8_t meshKey[4]);
   Frame groupEffect(uint8_t group, bool flash, uint8_t speed, const uint8_t* steps,
                     size_t count, const uint8_t meshKey[4]);
 

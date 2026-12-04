@@ -195,17 +195,6 @@ Frame Builder::groupPower(uint8_t group, bool on, const uint8_t meshKey[4]) {
   return generate(CMD_CONTROL, data, sizeof(data), meshKey, true, 0);
 }
 
-Frame Builder::groupRgb(uint8_t group, uint8_t r, uint8_t g, uint8_t b,
-                        const uint8_t meshKey[4]) {
-  if (!group || group > kMaxUserGroup) return {};
-  if (!(r || g || b)) return groupPower(group, false, meshKey);
-  uint8_t data[10] = {0x93, 0x2A, 0xA8, group};
-  unsigned level = r > g ? r : g;
-  if (b > level) level = b;
-  lightRgb(data + 4, r, g, b, static_cast<uint8_t>((level * 126 + 127) / 255 + 1));
-  return generate(CMD_CONTROL, data, sizeof(data), meshKey, true, 0);
-}
-
 Frame Builder::groupEffect(uint8_t group, bool flash, uint8_t speed, const uint8_t* steps,
                            size_t count, const uint8_t meshKey[4]) {
   if (!group || group > kMaxUserGroup || speed < 1 || speed > 100 ||

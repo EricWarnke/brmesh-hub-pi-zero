@@ -129,8 +129,11 @@ with tempfile.TemporaryDirectory() as state:
         assert request("/api/v1/scenes/preview", "POST", json.dumps(scene),
                        {"Origin": "http://different.example", "Content-Type":"application/json"})[0] == 403
         tx = info()["radio"]["tx"]
-        assert send_json("/api/v1/scenes", "POST", scene)[0] == 201
+        default_step = {k: v for k, v in scene.items() if k != "step"}
+        assert send_json("/api/v1/scenes", "POST", {**default_step, "groups": None})[0] == 400
+        assert send_json("/api/v1/scenes", "POST", default_step)[0] == 201
         assert request("/api/v1/scenes/1", "DELETE")[0] == 200
+        assert request("/api/v1/scenes/1", "DELETE")[0] == 404
         assert send_json("/api/v1/scenes", "POST", scene)[0] == 201
         assert send_json("/api/v1/scenes/1", "PUT", {**scene, "name": "Christmas Fade"})[0] == 200
         assert info()["radio"]["tx"] == tx, "Saving and editing must not turn lights on"
@@ -221,6 +224,20 @@ with tempfile.TemporaryDirectory() as state:
         assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
         wait_for(lambda: info()["radio"]["tx"] == 2 and not scene_data()["run"]["active"])
 
+    with running(state):
+        assert not scene_data()["run"]["active"] and info()["radio"]["tx"] == 0
+        # A timer is intentionally not resumed after restart; its Stop targets are.
+        assert send_json("/api/v1/scenes/preview", "POST", {**multi, "duration": 120})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 4)
+    with running(state):
+        assert scene_data()["run"]["groups"] == [42, 43] and info()["radio"]["tx"] == 0
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 1)
+        assert scene_data()["run"]["stopping"]  # Die while the first off is still broadcasting.
+    with running(state):
+        assert scene_data()["run"]["groups"] == [42, 43] and info()["radio"]["tx"] == 0
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 2 and not scene_data()["run"]["active"])
     with running(state):
         assert not scene_data()["run"]["active"] and info()["radio"]["tx"] == 0
 print("Passed upstream page and HTTP routes, Scan → Add → Control, and multi-group scene timing and restart.")

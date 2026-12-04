@@ -6,6 +6,7 @@ namespace MeshScenes {
 constexpr unsigned slots = 12;
 void begin();
 void loop();
+void noteGroupOffSent(uint8_t group);
 void writeList(JsonArray out);
 const char* name(unsigned slot);
 bool runnable(unsigned slot);

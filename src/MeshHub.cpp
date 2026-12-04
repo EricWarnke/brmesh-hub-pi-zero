@@ -41,14 +41,13 @@ struct __attribute__((packed)) StoredLight {
 struct StoredGroup { char uid[17]; uint8_t group; };
 
 enum JobKind : uint8_t { JOB_SCAN, JOB_BIND, JOB_LIGHT, JOB_GROUP_ASSIGN, JOB_GROUP_ON,
-                         JOB_GROUP_EFFECT, JOB_GROUP_OFF, JOB_GROUP_RGB };
+                         JOB_GROUP_EFFECT, JOB_GROUP_OFF };
 constexpr size_t MAX_GROUP_QUEUE = 128;
 struct Job {
   JobKind kind;
   String uid;
   uint8_t group = 0;
   GroupEffect effect;
-  uint8_t r = 0, g = 0, b = 0;
 };
 
 Config g_cfg;
@@ -283,7 +282,7 @@ size_t buildCommand(const Light& l, uint8_t cmd[6]) {
 }
 
 bool groupAction(const Job& j) {
-  return j.kind == JOB_GROUP_ON || j.kind == JOB_GROUP_EFFECT || j.kind == JOB_GROUP_OFF || j.kind == JOB_GROUP_RGB;
+  return j.kind == JOB_GROUP_ON || j.kind == JOB_GROUP_EFFECT || j.kind == JOB_GROUP_OFF;
 }
 
 void discardGroupActions(uint8_t group) {
@@ -291,13 +290,6 @@ void discardGroupActions(uint8_t group) {
     if (groupAction(*it) && it->group == group) it = g_jobs.erase(it);
     else ++it;
   }
-}
-
-bool groupQueueRoom(uint8_t group, size_t needed) {
-  size_t depth = g_jobs.size();
-  for (const auto& j : g_jobs)
-    if (groupAction(j) && j.group == group) --depth;
-  return depth + needed <= MAX_GROUP_QUEUE;
 }
 
 void processQueue() {
@@ -314,8 +306,6 @@ void processQueue() {
     if (job.kind == JOB_GROUP_EFFECT) {
       const auto& e = job.effect;
       f = g_builder.groupEffect(job.group, e.flash, e.speed, e.steps, e.count, g_set.meshKey);
-    } else if (job.kind == JOB_GROUP_RGB) {
-      f = g_builder.groupRgb(job.group, job.r, job.g, job.b, g_set.meshKey);
     } else {
       f = g_builder.groupPower(job.group, job.kind == JOB_GROUP_ON, g_set.meshKey);
     }
@@ -338,6 +328,7 @@ void processQueue() {
     }
   }
   const bool sent = f.len && MeshRadio::broadcast(f, duration);
+  if (sent && job.kind == JOB_GROUP_OFF) MeshScenes::noteGroupOffSent(job.group);
   if (sent && job.kind == JOB_GROUP_ASSIGN) {
     if (auto* light = find(job.uid)) {
       if (light->nativeGroup != job.group) {
@@ -506,11 +497,10 @@ bool stopGroupEffects(const uint8_t* groups, size_t count) {
   return true;
 }
 
-bool setGroupRgb(uint8_t group, uint8_t r, uint8_t g, uint8_t b) {
-  if (!group || group > fastcon::kMaxUserGroup || !groupQueueRoom(group, 1)) return false;
-  discardGroupActions(group);
-  g_jobs.push_back({JOB_GROUP_RGB, "", group, {}, r, g, b});
-  return true;
+bool groupStopsPending(const uint8_t* groups, size_t count) {
+  for (const auto& job : g_jobs)
+    if (job.kind == JOB_GROUP_OFF && batchContainsGroup(groups, count, job.group)) return true;
+  return false;
 }
 
 bool stopGroupEffect(uint8_t group) {

@@ -372,7 +372,9 @@ void handleUpdateScene() {
 
 void handleDeleteScene() {
   if (!BaseCore::authorize()) return;
-  sceneResult(MeshScenes::erase(sceneSlot()));
+  const auto slot = sceneSlot();
+  if (!slot || !*MeshScenes::name(slot)) return sendError(404, "Unknown scene.");
+  sceneResult(MeshScenes::erase(slot));
 }
 
 void handlePreviewScene() {

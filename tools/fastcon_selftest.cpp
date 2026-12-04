@@ -101,12 +101,6 @@ int main() {
   check("clear assignment", groupBody(effects.assignGroup(7, 0, key), key, 0x50, 46,
                                        {0x21, 7, 0}));
 
-  check("group RGB yellow", groupBody(effects.groupRgb(42, 255, 255, 0, key), key, 0xD0, 47,
-                                    {0x93, 0x2A, 0xA8, 42, 0xFF, 0, 127, 127, 0, 0}));
-  check("group RGB black", groupBody(effects.groupRgb(42, 0, 0, 0, key), key, 0xD0, 48,
-                                    {0x43, 0x2A, 0xA8, 42, 0}));
-  check("group RGB no broadcast", !effects.groupRgb(0, 255, 0, 0, key).len);
-
   // Heartbeats, plain and as a relayed RF frame.
   uint8_t buf[32];
   Heartbeat hb{};

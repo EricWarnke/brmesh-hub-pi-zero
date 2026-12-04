@@ -350,8 +350,10 @@ Save up to 12 scenes, or preview without saving. Older hub-timed scenes are
 retained but disabled, including their Home Assistant run buttons. Edit and
 save them with a native effect before running them again. The hub does not
 auto-start saved scenes, including on restart, and has no RF acknowledgement.
-The hub remembers all Stop targets for an Until stopped scene after a hub
-restart but never replays the effect. Light power-loss behaviour depends on
+The hub remembers Stop targets for both timed and Until stopped scenes. A
+restart does not replay the effect or resume the timer: use **Stop** if the
+lights are still running. Stop targets remain saved until the hub finishes
+broadcasting the off commands locally. Light power-loss behaviour depends on
 the lights. Replacing the effect directly on the lights is not reported
 back to the hub.
 
@@ -370,7 +372,8 @@ scenes. Existing single-group scenes continue to load. To add groups to a
 running scene, update its selection, save, and run it again without pressing
 Stop. A run that omits any currently active group requires stopping first.
 
-`step` is retained for compatibility and does not affect native scenes.
+`step` is optional for native scenes and does not affect their playback.
+It remains in responses for compatibility.
 MQTT discovery exposes run buttons for native scenes and a Stop scene button.
 Button presses use non-retained `PRESS` at `brmesh/<node>/scenes/<slot>/set`
 and `brmesh/<node>/scenes/stop/set`.
