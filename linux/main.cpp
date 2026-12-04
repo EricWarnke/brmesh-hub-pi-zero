@@ -6,6 +6,7 @@
 #include <atomic>
 #include <stdexcept>
 #include <thread>
+#include <poll.h>
 #include <sys/stat.h>
 
 #include "MeshApi.h"
@@ -14,9 +15,14 @@
 #include "MeshPage.h"
 #include "MeshWeb.h"
 #include "RadioLinux.h"
+#include "LinuxWake.h"
 
 namespace {
 constexpr char VERSION[]="1.2.0-linux-dev";
+// Longest the loop sleeps with nothing to do. Radio frames, HTTP requests
+// and MQTT messages wake it at once; this only paces housekeeping (settings
+// save debounce, MQTT and Bluetooth retries), which works in seconds.
+constexpr int IDLE_WAIT_MS=250;
 volatile std::sig_atomic_t stopRequested=0;
 void stop(int) { stopRequested=1; }
 void substitute(std::string& s,const std::string& key,const std::string& value) {
@@ -81,12 +87,14 @@ int main(int argc,char** argv) {
     for(int i=1;i<argc;i++) {
       std::string option=argv[i];
       if(option=="--help") {
-        std::puts("brmesh-hub-linux [--port 8765] [--hci 0] [--state-dir /var/lib/brmesh-hub]");
+        std::puts("brmesh-hub-linux [--port 8765] [--hci 0] [--state-dir /var/lib/brmesh-hub] [--no-hci-filter]");
         return 0;
       }
 #ifdef BRMESH_ENABLE_TEST_RADIO
       if(option=="--test-radio") { test=true; continue; }
 #endif
+      // Passes every advertising report to the hub, as before the filter.
+      if(option=="--no-hci-filter") { MeshRadio::setLinuxKernelFilter(false); continue; }
       if(++i>=argc) throw std::runtime_error("Missing argument for "+option);
       if(option=="--port") port=number(argv[i],1024,65535);
       else if(option=="--hci") hci=number(argv[i],0,65535);
@@ -95,6 +103,7 @@ int main(int argc,char** argv) {
     }
     if(test && state=="/var/lib/brmesh-hub") throw std::runtime_error("Use a separate test state directory");
     umask(0077);
+    if(LinuxWake::fd()<0) throw std::runtime_error("Cannot create the main loop wake event");
     LinuxPrefs::setDirectory(state);
     std::signal(SIGINT,stop); std::signal(SIGTERM,stop);
     std::recursive_mutex lock;
@@ -123,6 +132,7 @@ int main(int argc,char** argv) {
     std::fprintf(stderr,"BRMesh Hub %s on http://127.0.0.1:%d\n",VERSION,port);
     try {
       while(!stopRequested && !httpFailed) {
+        int wait=IDLE_WAIT_MS, radio=-1;
         {
           std::lock_guard guard(lock);
           MeshRadio::loop();
@@ -136,8 +146,16 @@ int main(int argc,char** argv) {
             MeshRadio::injectLinuxTestFrame(p);
           }
 #endif
+          const int due=MeshRadio::linuxTimeoutMs();
+          if(due>=0) wait=std::min(wait,due);
+          radio=MeshRadio::linuxFd();
         }
-        std::this_thread::sleep_for(std::chrono::milliseconds(10));
+        // Sleep until a radio frame, a request from another thread, the
+        // end of the current broadcast, or the housekeeping interval.
+        // Signals interrupt poll(), so stop requests are seen at once.
+        pollfd fds[2]={{LinuxWake::fd(),POLLIN,0},{radio,POLLIN,0}};
+        poll(fds,2,wait);
+        LinuxWake::drain();
       }
     } catch(const std::exception& ex) {
       std::fprintf(stderr,"Hub loop failed: %s\n",ex.what());

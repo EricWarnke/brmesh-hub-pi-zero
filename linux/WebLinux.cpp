@@ -1,4 +1,5 @@
 #include <BaseCore.h>
+#include <LinuxWake.h>
 #include <Preferences.h>
 #include <unistd.h>
 #include <random>
@@ -65,6 +66,7 @@ void WebServer::route(std::string path,HttpMethod method,std::function<void()> f
       resp.status=500; resp.set_content("Hub operation failed.","text/plain");
     }
     req_=nullptr; resp_=nullptr;
+    LinuxWake::notify();  // let the main loop act on queued commands now
   };
   switch(method) {
     case HTTP_GET: server_.Get(path,handler); break;

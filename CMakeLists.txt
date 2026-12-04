@@ -20,13 +20,16 @@ if(NOT MOSQUITTO_INCLUDE_DIR OR NOT MOSQUITTO_LIBRARY)
   message(FATAL_ERROR "Install libmosquitto-dev (or set MOSQUITTO_INCLUDE_DIR and MOSQUITTO_LIBRARY)")
 endif()
 add_executable(brmesh-hub-linux linux/main.cpp linux/WebLinux.cpp linux/Preferences.cpp
-  linux/MeshRadioLinux.cpp linux/MqttTransport.cpp
+  linux/MeshRadioLinux.cpp linux/MqttTransport.cpp linux/LinuxWake.cpp
   src/Fastcon.cpp src/MeshHub.cpp src/MeshWeb.cpp src/MeshApi.cpp src/MeshMqtt.cpp)
 target_compile_definitions(brmesh-hub-linux PRIVATE BRMESH_LINUX ARDUINOJSON_ENABLE_ARDUINO_STRING=1)
 target_include_directories(brmesh-hub-linux PRIVATE linux/include src lib/BaseCore/src)
 target_include_directories(brmesh-hub-linux SYSTEM PRIVATE
   "${arduinojson_SOURCE_DIR}/src" "${httplib_SOURCE_DIR}" "${MOSQUITTO_INCLUDE_DIR}")
 target_link_libraries(brmesh-hub-linux PRIVATE "${MOSQUITTO_LIBRARY}" Threads::Threads)
+# Let the linker drop unused code from the header-only libraries.
+target_compile_options(brmesh-hub-linux PRIVATE -ffunction-sections -fdata-sections)
+target_link_options(brmesh-hub-linux PRIVATE -Wl,--gc-sections -Wl,--as-needed)
 
 # The web server uses 64-bit atomics. On some 32-bit ARM builds (including
 # the original Pi Zero W), the compiler emits an external libatomic call.
@@ -57,6 +60,8 @@ if(BUILD_TESTING)
   add_test(NAME fastcon COMMAND fastcon-selftest)
   add_executable(hci-deadline-selftest linux/test_hci_deadline.cpp)
   add_test(NAME hci-deadline COMMAND hci-deadline-selftest)
+  add_executable(hci-filter-selftest linux/test_hci_filter.cpp)
+  add_test(NAME hci-filter COMMAND hci-filter-selftest)
   find_package(Python3 QUIET COMPONENTS Interpreter)
   if(Python3_Interpreter_FOUND)
     add_test(NAME linux-hub COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_hub.py"
