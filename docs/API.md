@@ -333,3 +333,44 @@ permitted or be explicitly authorized by the operator.
 Protocol reference: [dennispg/esphome-fastcon v1.1.1 group/effect implementation](https://github.com/dennispg/esphome-fastcon/blob/v1.1.1/components/fastcon/fastcon_controller.cpp)
 (MIT). Host tests verify packet layout and queue behaviour, not physical
 bulb compatibility.
+
+### Scenes
+
+Open **Scenes**, choose one or more assigned groups from the **Groups**
+dropdown, and select **Native fade** or **Native flash**. The lights run the
+effect locally. The hub queues group-on and one effect command per selected
+group. Commands are sent in sequence, not frame-synchronized. Choose **Timed** (1–3600 seconds) or
+**Until stopped** (API duration 0). Stop sends group-off in either mode;
+only timed scenes send group-off automatically. The timer starts after the
+queued scene start commands have gone out. It never streams intermediate colours for a scene.
+Choose native RGB presets (and Off). Native speed is a device setting from
+1–100, not seconds per colour; results can vary by light model.
+
+Save up to 12 scenes, or preview without saving. Older hub-timed scenes are
+retained but disabled, including their Home Assistant run buttons. Edit and
+save them with a native effect before running them again. The hub does not
+auto-start saved scenes, including on restart, and has no RF acknowledgement.
+The hub remembers all Stop targets for an Until stopped scene after a hub
+restart but never replays the effect. Light power-loss behaviour depends on
+the lights. Replacing the effect directly on the lights is not reported
+back to the hub.
+
+GET and POST `/api/v1/scenes` list and create; PUT and DELETE
+`/api/v1/scenes/{slot}` edit and delete. POST `/api/v1/scenes/preview` starts an
+unsaved draft; POST `/api/v1/scenes/{slot}/run` runs a saved scene and
+POST `/api/v1/scenes/stop` stops it. For example:
+
+```json
+{"name":"Christmas","groups":[1,2,3,4],"mode":"native_fade","duration":30,"step":4,"speed":65,"colours":["#ff0000","#00ff00","#ffff00"]}
+```
+
+`groups` accepts 1–64 distinct, assigned group IDs (1–192); `group` is
+still accepted for older single-group clients and returned for single-group
+scenes. Existing single-group scenes continue to load. To add groups to a
+running scene, update its selection, save, and run it again without pressing
+Stop. A run that omits any currently active group requires stopping first.
+
+`step` is retained for compatibility and does not affect native scenes.
+MQTT discovery exposes run buttons for native scenes and a Stop scene button.
+Button presses use non-retained `PRESS` at `brmesh/<node>/scenes/<slot>/set`
+and `brmesh/<node>/scenes/stop/set`.

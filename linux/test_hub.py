@@ -118,14 +118,109 @@ with tempfile.TemporaryDirectory() as state:
         assert send_json(effect_url, "POST", {"mode": "off"})[0] == 202
         wait_for(lambda: info()["radio"]["tx"] == before + 6)
         assert info()["lights"][0]["on"] and info()["lights"][0]["bri"] == 70, "Group state is not reported"
+        assert 'id="scenePalette"' in title and 'id="sceneStop"' in title
+        assert '<details id="sceneGroupPicker">' in title and 'id="sceneGroupChoices"' in title
+        assert 'value="until_stopped">Until stopped' in title
+        scene = {"name": "Christmas", "group": 42, "mode": "native_fade",
+                 "step": 4, "speed": 65, "duration": 2, "colours": ["#ff0000", "#00ff00", "#ffff00"]}
+        for invalid in ({"group": 0}, {"group": 43}, {"duration": 3601}, {"step": 0},
+                        {"duration": -1}, {"mode": "fade"}, {"speed": 0}, {"colours": ["yellow"]}):
+            assert send_json("/api/v1/scenes", "POST", {**scene, **invalid})[0] == 400
+        assert request("/api/v1/scenes/preview", "POST", json.dumps(scene),
+                       {"Origin": "http://different.example", "Content-Type":"application/json"})[0] == 403
+        tx = info()["radio"]["tx"]
+        assert send_json("/api/v1/scenes", "POST", scene)[0] == 201
+        assert request("/api/v1/scenes/1", "DELETE")[0] == 200
+        assert send_json("/api/v1/scenes", "POST", scene)[0] == 201
+        assert send_json("/api/v1/scenes/1", "PUT", {**scene, "name": "Christmas Fade"})[0] == 200
+        assert info()["radio"]["tx"] == tx, "Saving and editing must not turn lights on"
+        def scene_data():
+            return json.loads(request("/api/v1/scenes")[1])
+        assert scene_data()["scenes"][0]["name"] == "Christmas Fade"
+        assert scene_data()["scenes"][0]["group"] == 42 and scene_data()["scenes"][0]["groups"] == [42]
+        assert send_json("/api/v1/scenes/1/run", "POST", {})[0] == 202
+        assert scene_data()["run"]["active"]
+        wait_for(lambda: info()["radio"]["tx"] >= tx + 2)
+        wait_for(lambda: not scene_data()["run"]["active"])
+        wait_for(lambda: info()["radio"]["queue"] == 0)
+        assert send_json("/api/v1/scenes/preview", "POST", {**scene, "duration": 60})[0] == 202
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: not scene_data()["run"]["active"])
         # State-only saves are debounced by the upstream core.
         time.sleep(3.1)
+        indefinite = {**scene, "duration": 0, "name": "Until stopped"}
+        assert send_json("/api/v1/scenes", "POST", indefinite)[0] == 201
+        tx = info()["radio"]["tx"]
+        assert send_json("/api/v1/scenes/2/run", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == tx + 2)
+        time.sleep(2.2)
+        assert scene_data()["run"]["until_stopped"]
+        assert info()["radio"]["tx"] == tx + 2, "While running, must not retransmit colour changes"
+
     assert os.stat(Path(state) / "brmesh.json").st_mode & 0o777 == 0o600
     with running(state):
         result = info()
         assert result["meshKey"] == key and result["lights"][0]["name"] == "Deck"
         assert result["lights"][0]["on"] and result["lights"][0]["bri"] == 70
         assert result["lights"][0]["native_group_sent"] == 42
+        assert scene_data()["scenes"][0]["name"] == "Christmas Fade"
+        assert scene_data()["scenes"][0]["group"] == 42 and scene_data()["scenes"][0]["groups"] == [42]
+        assert scene_data()["scenes"][1]["duration"] == 0 and scene_data()["run"]["until_stopped"]
         assert result["radio"]["tx"] == 0, "Must not turn on lights after a restart"
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 1 and not scene_data()["run"]["active"])
+    with running(state):
+        assert not scene_data()["run"]["active"] and info()["radio"]["tx"] == 0
         assert request("/api/v1/lights/missing")[0] == 404
-print("Passed upstream page and HTTP routes, Scan → Add → Control, private storage and restart.")
+    # Reuse the simulator's saved light to create a second test-only target.
+    settings = Path(state) / "brmesh.json"
+    records = json.loads(settings.read_text())
+    second = bytearray.fromhex(records["lights"])
+    assert len(second) == 72, "Update the test fixture if StoredLight changes"
+    second[:17] = b"test-deck-two\x00".ljust(17, b"\x00")
+    second[17:50] = b"Second deck\x00".ljust(33, b"\x00")
+    second[63] = 8  # address, distinct from the existing address 7
+    second[57] ^= 1  # distinct simulated discovery identifier
+    records["lights"] += second.hex()
+    records["groups"] += (second[:17] + bytes([43])).hex()
+    # Exercise migration of the original numeric stop key independently.
+    records.pop("scActiveGroups", None)
+    records["scActiveGroup"] = bytes([42]).hex()
+    settings.write_text(json.dumps(records))
+
+    with running(state):
+        assert {light["native_group_sent"] for light in info()["lights"]} == {42, 43}
+        assert scene_data()["run"]["groups"] == [42] and info()["radio"]["tx"] == 0
+        timed = {**scene, "name": "Both decks", "groups": [43, 42], "duration": 1}
+        del timed["group"]
+        for invalid in ([], [42, 42], [42, 44], [42, 193], [42, True], [42, "43"], None):
+            assert send_json("/api/v1/scenes", "POST", {**timed, "groups": invalid})[0] == 400
+            assert send_json("/api/v1/scenes/preview", "POST", {**timed, "groups": invalid})[0] == 400
+        assert info()["radio"]["tx"] == 0
+        assert send_json("/api/v1/scenes", "POST", timed)[0] == 201
+        assert scene_data()["scenes"][2]["groups"] == [42, 43]
+        assert "group" not in scene_data()["scenes"][2]
+        # Expand the active Group 42 scene without first turning Group 42 off.
+        assert send_json("/api/v1/scenes/3/run", "POST", {})[0] == 202
+        assert scene_data()["run"]["groups"] == [42, 43]
+        wait_for(lambda: info()["radio"]["tx"] == 4)
+        wait_for(lambda: not scene_data()["run"]["active"] and info()["radio"]["tx"] == 6)
+
+        multi = {**timed, "duration": 0}
+        assert send_json("/api/v1/scenes/3", "PUT", multi)[0] == 200
+        assert send_json("/api/v1/scenes/3/run", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 10)
+        assert send_json("/api/v1/scenes/1/run", "POST", {})[0] == 400
+        assert scene_data()["run"]["groups"] == [42, 43] and info()["radio"]["tx"] == 10
+
+    with running(state):
+        data = scene_data()
+        assert data["run"]["groups"] == [42, 43] and data["run"]["until_stopped"]
+        assert data["scenes"][2]["groups"] == [42, 43]
+        assert info()["radio"]["tx"] == 0, "Restart keeps stop targets, not running commands"
+        assert send_json("/api/v1/scenes/stop", "POST", {})[0] == 202
+        wait_for(lambda: info()["radio"]["tx"] == 2 and not scene_data()["run"]["active"])
+
+    with running(state):
+        assert not scene_data()["run"]["active"] and info()["radio"]["tx"] == 0
+print("Passed upstream page and HTTP routes, Scan → Add → Control, and multi-group scene timing and restart.")

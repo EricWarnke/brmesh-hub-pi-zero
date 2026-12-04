@@ -7,6 +7,7 @@
 #include <deque>
 
 #include "MeshRadio.h"
+#include "MeshScenes.h"
 
 namespace MeshHub {
 
@@ -40,13 +41,14 @@ struct __attribute__((packed)) StoredLight {
 struct StoredGroup { char uid[17]; uint8_t group; };
 
 enum JobKind : uint8_t { JOB_SCAN, JOB_BIND, JOB_LIGHT, JOB_GROUP_ASSIGN, JOB_GROUP_ON,
-                         JOB_GROUP_EFFECT, JOB_GROUP_OFF };
+                         JOB_GROUP_EFFECT, JOB_GROUP_OFF, JOB_GROUP_RGB };
 constexpr size_t MAX_GROUP_QUEUE = 128;
 struct Job {
   JobKind kind;
   String uid;
   uint8_t group = 0;
   GroupEffect effect;
+  uint8_t r = 0, g = 0, b = 0;
 };
 
 Config g_cfg;
@@ -281,7 +283,7 @@ size_t buildCommand(const Light& l, uint8_t cmd[6]) {
 }
 
 bool groupAction(const Job& j) {
-  return j.kind == JOB_GROUP_ON || j.kind == JOB_GROUP_EFFECT || j.kind == JOB_GROUP_OFF;
+  return j.kind == JOB_GROUP_ON || j.kind == JOB_GROUP_EFFECT || j.kind == JOB_GROUP_OFF || j.kind == JOB_GROUP_RGB;
 }
 
 void discardGroupActions(uint8_t group) {
@@ -312,6 +314,8 @@ void processQueue() {
     if (job.kind == JOB_GROUP_EFFECT) {
       const auto& e = job.effect;
       f = g_builder.groupEffect(job.group, e.flash, e.speed, e.steps, e.count, g_set.meshKey);
+    } else if (job.kind == JOB_GROUP_RGB) {
+      f = g_builder.groupRgb(job.group, job.r, job.g, job.b, g_set.meshKey);
     } else {
       f = g_builder.groupPower(job.group, job.kind == JOB_GROUP_ON, g_set.meshKey);
     }
@@ -450,34 +454,80 @@ bool assignGroup(const Light& light, uint8_t group) {
   return true;
 }
 
-bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
-  if (!group || group > fastcon::kMaxUserGroup || effect.speed < 1 || effect.speed > 100 ||
+// Match the whole set before changing the queue. Never start or stop a
+// subset if there is not enough room for the complete scene.
+static bool validateGroupBatch(const uint8_t* groups, size_t count) {
+  if (!groups || !count || count > kMaxSceneGroups) return false;
+  for (size_t i = 0; i < count; ++i) {
+    if (!groups[i] || groups[i] > fastcon::kMaxUserGroup) return false;
+    for (size_t j = 0; j < i; ++j) if (groups[j] == groups[i]) return false;
+  }
+  return true;
+}
+static bool batchContainsGroup(const uint8_t* groups, size_t count, uint8_t group) {
+  for (size_t i = 0; i < count; ++i) if (groups[i] == group) return true;
+  return false;
+}
+static bool groupBatchRoom(const uint8_t* groups, size_t count, size_t jobsPerGroup) {
+  size_t depth = g_jobs.size();
+  for (const auto& job : g_jobs)
+    if (groupAction(job) && batchContainsGroup(groups, count, job.group)) --depth;
+  return depth + count * jobsPerGroup <= MAX_GROUP_QUEUE;
+}
+bool groupStartsPending(const uint8_t* groups, size_t count) {
+  for (const auto& job : g_jobs)
+    if ((job.kind == JOB_GROUP_ON || job.kind == JOB_GROUP_EFFECT) &&
+        batchContainsGroup(groups, count, job.group)) return true;
+  return false;
+}
+bool startGroupEffects(const uint8_t* groups, size_t count, const GroupEffect& effect) {
+  if (!validateGroupBatch(groups, count) || effect.speed < 1 || effect.speed > 100 ||
       effect.count < 1 || effect.count > fastcon::kMaxEffectSteps) return false;
   for (size_t i = 0; i < effect.count; ++i)
     if (effect.steps[i] > fastcon::kMaxEffectColour) return false;
-  if (!groupQueueRoom(group, 2)) return false;
+  if (!groupBatchRoom(groups, count, 2)) return false;
+  for (size_t i = 0; i < count; ++i) {
+    const auto group = groups[i];
+    discardGroupActions(group);
+    g_jobs.push_back({JOB_GROUP_ON, "", group, {}});
+    g_jobs.push_back({JOB_GROUP_EFFECT, "", group, effect});
+  }
+  return true;
+}
+bool startGroupEffect(uint8_t group, const GroupEffect& effect) {
+  return startGroupEffects(&group, 1, effect);
+}
+bool stopGroupEffects(const uint8_t* groups, size_t count) {
+  if (!validateGroupBatch(groups, count) || !groupBatchRoom(groups, count, 1)) return false;
+  for (size_t i = 0; i < count; ++i) {
+    discardGroupActions(groups[i]);
+    g_jobs.push_back({JOB_GROUP_OFF, "", groups[i], {}});
+  }
+  return true;
+}
+
+bool setGroupRgb(uint8_t group, uint8_t r, uint8_t g, uint8_t b) {
+  if (!group || group > fastcon::kMaxUserGroup || !groupQueueRoom(group, 1)) return false;
   discardGroupActions(group);
-  g_jobs.push_back({JOB_GROUP_ON, "", group, {}});
-  g_jobs.push_back({JOB_GROUP_EFFECT, "", group, effect});
+  g_jobs.push_back({JOB_GROUP_RGB, "", group, {}, r, g, b});
   return true;
 }
 
 bool stopGroupEffect(uint8_t group) {
-  if (!group || group > fastcon::kMaxUserGroup || !groupQueueRoom(group, 1)) return false;
-  discardGroupActions(group);
-  g_jobs.push_back({JOB_GROUP_OFF, "", group, {}});
-  return true;
+  return stopGroupEffects(&group, 1);
 }
 
 void begin(const Config& cfg) {
   g_cfg = cfg;
   g_builder.setSequence((uint8_t)(esp_random() % 254 + 1));
   loadAll();
+  MeshScenes::begin();
   log("%u light(s) loaded", (unsigned)g_lights.size());
 }
 
 void loop() {
   processRx();
+  MeshScenes::loop();
   processQueue();
   if (g_dirty && millis() - g_dirtyAt >= SAVE_DELAY_MS) saveLights();
 }
