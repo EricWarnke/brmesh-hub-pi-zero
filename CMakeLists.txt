@@ -75,6 +75,8 @@ if(BUILD_TESTING)
       add_test(NAME linux-mqtt COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_mqtt.py"
         "$<TARGET_FILE:brmesh-hub-linux>" "${BRMESH_MOSQUITTO}" "${BRMESH_MOSQUITTO_PUB}"
         "${BRMESH_MOSQUITTO_SUB}" "$<TARGET_FILE:mqtt-test-dns>")
+      add_test(NAME linux-wake COMMAND "${Python3_EXECUTABLE}" "${CMAKE_CURRENT_SOURCE_DIR}/linux/test_wake.py"
+        "$<TARGET_FILE:brmesh-hub-linux>" "${BRMESH_MOSQUITTO}" "${BRMESH_MOSQUITTO_PUB}" "${BRMESH_MOSQUITTO_SUB}")
     endif()
   endif()
 endif()

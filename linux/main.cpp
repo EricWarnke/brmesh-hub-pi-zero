@@ -81,21 +81,26 @@ int number(const char* s,int low,int high) {
 
 int main(int argc,char** argv) {
   try {
-    int port=8765, hci=0;
+    int port=8765, hci=0, idleWait=IDLE_WAIT_MS;
     std::string state="/var/lib/brmesh-hub";
     bool test=false;
     for(int i=1;i<argc;i++) {
       std::string option=argv[i];
       if(option=="--help") {
-        std::puts("brmesh-hub-linux [--port 8765] [--hci 0] [--state-dir /var/lib/brmesh-hub] [--no-hci-filter]");
+        std::puts("brmesh-hub-linux [--port 8765] [--hci 0] [--state-dir /var/lib/brmesh-hub] [--hci-filter]");
         return 0;
       }
 #ifdef BRMESH_ENABLE_TEST_RADIO
       if(option=="--test-radio") { test=true; continue; }
 #endif
-      // Passes every advertising report to the hub, as before the filter.
-      if(option=="--no-hci-filter") { MeshRadio::setLinuxKernelFilter(false); continue; }
+      // Experimental: drop non-BRMesh adverts in the kernel (HciFilter.h).
+      if(option=="--hci-filter") { MeshRadio::setLinuxKernelFilter(true); continue; }
       if(++i>=argc) throw std::runtime_error("Missing argument for "+option);
+#ifdef BRMESH_ENABLE_TEST_RADIO
+      // Lets tests stretch the housekeeping interval so a missed wake-up
+      // shows as a long stall instead of a random delay of up to 250 ms.
+      if(option=="--idle-wait-ms") { idleWait=number(argv[i],10,60000); continue; }
+#endif
       if(option=="--port") port=number(argv[i],1024,65535);
       else if(option=="--hci") hci=number(argv[i],0,65535);
       else if(option=="--state-dir") state=argv[i];
@@ -132,7 +137,7 @@ int main(int argc,char** argv) {
     std::fprintf(stderr,"BRMesh Hub %s on http://127.0.0.1:%d\n",VERSION,port);
     try {
       while(!stopRequested && !httpFailed) {
-        int wait=IDLE_WAIT_MS, radio=-1;
+        int wait=idleWait, radio=-1;
         {
           std::lock_guard guard(lock);
           MeshRadio::loop();
@@ -145,9 +150,16 @@ int main(int argc,char** argv) {
             p.len=sizeof(payload); p.rssi=-55; std::memcpy(p.data,payload,p.len);
             MeshRadio::injectLinuxTestFrame(p);
           }
+          // The simulated radio injects scan replies from this loop.
+          if(test && MeshHub::scanning() && MeshHub::lights().empty() && MeshHub::discovered().empty())
+            wait=std::min(wait,10);
 #endif
           const int due=MeshRadio::linuxTimeoutMs();
           if(due>=0) wait=std::min(wait,due);
+          // MeshMqtt::loop() can queue a job after MeshHub::loop() has run
+          // the TX scheduler, and its wake-up is drained below. Go round
+          // again at once if a queued job could be sent now.
+          if(MeshHub::queueLength()>0 && MeshRadio::ready() && !MeshRadio::busy()) wait=0;
           radio=MeshRadio::linuxFd();
         }
         // Sleep until a radio frame, a request from another thread, the

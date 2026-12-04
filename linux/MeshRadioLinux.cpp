@@ -26,7 +26,7 @@ struct HciAddr { sa_family_t family; uint16_t index, channel; };
 struct HciFilter { uint32_t types, events[2]; uint16_t opcode; };
 int fd=-1;
 uint16_t adapter=0;
-bool scanning=false, advertising=false, simulation=false, kernelFilter=true;
+bool scanning=false, advertising=false, simulation=false, kernelFilter=false;
 uint32_t deadline=0, retry=0, received=0, sent=0, dropped=0;
 std::deque<RxPacket> frames;
 
@@ -101,8 +101,7 @@ void setLinuxKernelFilter(bool enabled) { kernelFilter=enabled; }
 void stopLinuxRadio() { shutDown(); }
 int linuxFd() { return fd; }
 int linuxTimeoutMs() {
-  if(simulation) return 10;  // test frames are injected from the main loop
-  if(fd<0) return std::max<int32_t>(0,static_cast<int32_t>(retry-millis()));
+  if(!simulation && fd<0) return std::max<int32_t>(0,static_cast<int32_t>(retry-millis()));
   if(!advertising) return -1;
   return std::max<int32_t>(0,static_cast<int32_t>(deadline-millis()));
 }

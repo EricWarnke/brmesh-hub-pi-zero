@@ -1,5 +1,7 @@
 #pragma once
-// Classic BPF program for the raw HCI socket. The scan runs with duplicate
+// Classic BPF program for the raw HCI socket. Opt-in (--hci-filter): it
+// checks two fixed offsets, while MeshRadio's parser walks every AD
+// structure, so it stays off until verified on a real Zero W. The scan runs with duplicate
 // filtering off, so every nearby BLE device (phones, TVs, beacons) produces
 // a steady stream of advertising reports. Without this filter each report
 // wakes the hub and is parsed in user space only to be thrown away.

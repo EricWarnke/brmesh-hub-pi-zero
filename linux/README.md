@@ -58,11 +58,14 @@ radio software block on the Pi before pairing. Do not run a second Bluetooth sca
 adapter while the hub is running. Use `journalctl -u brmesh-hub.service`
 for service and Bluetooth diagnostics.
 
-To save CPU, the hub attaches a small filter to its Bluetooth socket so the
-kernel drops advertisements from other devices (phones, TVs, beacons)
-before they reach the hub. It passes BRMesh frames whose manufacturer data
-comes first or right after the flags. If a light is never seen by a scan,
-try adding `--no-hci-filter` to `ExecStart` and report the light model.
+Experimental: `--hci-filter` in `ExecStart` attaches a small filter to the
+Bluetooth socket so the kernel drops advertisements from other devices
+(phones, TVs, beacons) before they wake the hub, which saves CPU in a busy
+radio environment. It only passes BRMesh frames whose manufacturer data
+comes first or right after the flags, so it is off by default until it has
+been checked on a Zero W with scan, pairing and normal commands. If you try
+it, check the journal for `kernel filter not attached`, and remove the
+option if a light stops showing up.
 
 The management page listens on Pi loopback only by design. For example, from
 a client with SSH access, open a local tunnel:

@@ -2,7 +2,8 @@
 #include "MeshRadio.h"
 namespace MeshRadio {
 void selectLinuxAdapter(uint16_t index,bool test);
-// Drop non-BRMesh advertising reports in the kernel (default on).
+// Drop non-BRMesh advertising reports in the kernel. Off by default until
+// verified on hardware; see HciFilter.h.
 void setLinuxKernelFilter(bool enabled);
 void stopLinuxRadio();
 void injectLinuxTestFrame(const RxPacket& packet);
